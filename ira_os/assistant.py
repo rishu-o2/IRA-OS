@@ -19,6 +19,22 @@ class AssistantReply:
 
 SENSITIVE = {"send_sms", "send_email", "make_call", "delete_file", "move_file", "purchase", "run_system_command", "factory_reset"}
 
+_IMPORTANCE_WORDS = {"low": 1, "medium": 3, "normal": 3, "high": 5, "critical": 5}
+
+def _importance(value: Any, default: int = 1) -> int:
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, (int, float)):
+        return max(0, min(5, int(value)))
+    if isinstance(value, str):
+        v = value.strip().lower()
+        if v in _IMPORTANCE_WORDS:
+            return _IMPORTANCE_WORDS[v]
+        try:
+            return max(0, min(5, int(float(v))))
+        except ValueError:
+            pass
+    return default
 
 class IraAssistant:
     def __init__(self, llm: LLMProvider, memory: Any, owner_id: str = "owner") -> None:
@@ -36,6 +52,7 @@ class IraAssistant:
         messages = [*history[-20:], {"role": "user", "content": text}]
         try:
             raw = await self.llm.generate(system, messages, json_mode=True)
+            print("RAW MODEL OUTPUT:", raw, flush=True)
         except Exception:
             return AssistantReply("I'm sorry, I couldn't reach my language service just now.")
         parsed = self._parse(raw)
@@ -52,7 +69,7 @@ class IraAssistant:
                 content = item.get("content")
                 existing = next((r for r in await self.memory.list(namespace="facts", owner_id=user_id) if r.id == key), None)
                 try:
-                    importance = int(item.get("importance", existing.importance if existing else 0))
+                    importance = _importance(item.get("importance"), existing.importance if existing else 1)
                     if existing:
                         await self.memory.update(key, title=title, content=content, importance=importance)
                     else:
