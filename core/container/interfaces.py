@@ -1,4 +1,5 @@
 from typing import Protocol, Type, TypeVar, Any, runtime_checkable
+from .lifetime import Lifetime
 
 T = TypeVar('T')
 
