@@ -3,7 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 from ira_os.assistant import IraAssistant
 from ira_os.app import create_app
-from ira_os.test_assistant import manager
+from .test_assistant import manager
 
 
 class FakeLLM:
