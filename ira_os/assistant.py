@@ -52,7 +52,6 @@ class IraAssistant:
         messages = [*history[-20:], {"role": "user", "content": text}]
         try:
             raw = await self.llm.generate(system, messages, json_mode=True)
-            print("RAW MODEL OUTPUT:", raw, flush=True)
         except Exception:
             return AssistantReply("I'm sorry, I couldn't reach my language service just now.")
         parsed = self._parse(raw)
