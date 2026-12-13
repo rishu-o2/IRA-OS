@@ -1,17 +1,46 @@
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
 from core.logging import LoggerFactory, LogLevel
 from core.memory.indexes import MemoryIndex
 from core.memory.retention import NeverForget, RetentionManager
 from core.memory.search import SearchEngine
 from .assistant import IraAssistant
+from .devices import DeviceRegistry
+from .history import SQLiteHistory
 from .llm import GeminiProvider
 from .persistence import PersistentMemoryManager, SQLiteMemoryStore
 
 
-def create_assistant() -> IraAssistant:
+@dataclass
+class Runtime:
+    assistant: IraAssistant
+    registry: DeviceRegistry
+    db_path: str
+    backup_dir: str
+    backup_keep: int
+    closers: list[Callable[[], None]] = field(default_factory=list)
+
+
+def create_runtime() -> Runtime:
+    """Build the brain from environment settings; everything lives in one SQLite file."""
+    db_path = os.getenv("IRA_DB", "ira_memory.db")
     index = MemoryIndex()
-    store = SQLiteMemoryStore(index, os.getenv("IRA_DB", "ira_memory.db"))
-    manager = PersistentMemoryManager(store, SearchEngine(index), RetentionManager(NeverForget()), LoggerFactory(level=LogLevel.WARNING).get("ira.memory"))
-    return IraAssistant(GeminiProvider(), manager, owner_id="owner")
+    store = SQLiteMemoryStore(index, db_path)
+    manager = PersistentMemoryManager(store, SearchEngine(index), RetentionManager(NeverForget()),
+                                      LoggerFactory(level=LogLevel.WARNING).get("ira.memory"))
+    history = SQLiteHistory(db_path)
+    registry = DeviceRegistry(db_path)
+    backup_dir = os.getenv("IRA_BACKUP_DIR", str(Path(db_path).resolve().parent / "backups"))
+    keep = int(os.getenv("IRA_BACKUP_KEEP", "14"))
+    assistant = IraAssistant(GeminiProvider(), manager, owner_id="owner", history=history)
+    return Runtime(assistant, registry, db_path, backup_dir if keep > 0 else "", keep,
+                   [store.close, history.close, registry.close])
+
+
+def create_assistant() -> IraAssistant:
+    return create_runtime().assistant

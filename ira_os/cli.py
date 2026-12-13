@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-from .runtime import create_assistant
+from .runtime import create_runtime
 
 
 async def _repl() -> None:
-    assistant = create_assistant()
+    runtime = create_runtime()
+    assistant = runtime.assistant
     print("IRA-OS CLI. Type /quit to exit.")
     try:
         while True:
@@ -15,12 +16,11 @@ async def _repl() -> None:
                 break
             if text.strip().lower() in {"/quit", "/exit"}:
                 break
-            reply = await assistant.handle(text, "owner", "pc", [])
+            reply = await assistant.handle(text, "owner", "cli", [])
             print(f"IRA: {reply.reply}")
     finally:
-        store = getattr(assistant.memory, "_store", None)
-        if store:
-            store.close()
+        for close in runtime.closers:
+            close()
 
 
 def main() -> None:

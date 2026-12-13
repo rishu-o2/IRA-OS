@@ -10,6 +10,7 @@ Filesystem discovery, signed packages, marketplace installation, and remote plug
 ## Next steps
 
 - Route conversational actions through Brain, Planner, and Security before they reach device agents.
-- Add a device registry with an authenticated pairing flow and per-device capability records.
+- Actions for offline devices are reported, not queued.
+- Conversation history grows without limit; summarise or archive old turns.
 - Replace the Android mock bridges with real Android bridges in the device agent.
 - Add vector-backed memory retrieval while retaining exact structured records as the source of truth.

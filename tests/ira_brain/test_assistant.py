@@ -36,7 +36,7 @@ async def test_remembers_reuses_updates_and_filters_actions():
     assert first.actions == [{"device":"pc", "capability":"send_sms", "args":{"to":"1"}, "requires_confirmation":True}]
     assert second.reply == "Your name is Rishu"
     records = await memory.list(namespace="facts", owner_id="u")
-    assert len(records) == 1 and records[0].content == "Rishu K" and records[0].importance == 6
+    assert len(records) == 1 and records[0].content == "Rishu K" and records[0].importance == 5  # importance is clamped to 0..5
     assert "STORED DATA" in llm.systems[1][0]
 
 
