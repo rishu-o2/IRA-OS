@@ -29,6 +29,22 @@ class _Confirmation:
     expires: float
 
 
+def _settle(future: asyncio.Future, value: Any) -> None:
+    """Complete ``future`` safely even from another thread or event loop."""
+    def finish() -> None:
+        if not future.done():
+            future.set_result(value)
+    loop = future.get_loop()
+    try:
+        same_loop = asyncio.get_running_loop() is loop
+    except RuntimeError:
+        same_loop = False
+    if same_loop:
+        finish()
+    else:
+        loop.call_soon_threadsafe(finish)
+
+
 class DeviceHub:
     """Tracks devices that hold an open connection and sends them actions."""
 
@@ -53,8 +69,7 @@ class DeviceHub:
     @staticmethod
     def _fail_pending(conn: Connection, message: str) -> None:
         for future in conn.pending.values():
-            if not future.done():
-                future.set_result({"ok": False, "message": message})
+            _settle(future, {"ok": False, "message": message})
         conn.pending.clear()
 
     def online(self) -> list[DeviceInfo]:
@@ -92,8 +107,8 @@ class DeviceHub:
     def resolve(self, conn: Connection, frame: dict[str, Any]) -> None:
         """Deliver an ``action_result`` frame from a device to the waiting dispatch."""
         future = conn.pending.get(frame.get("id")) if isinstance(frame.get("id"), str) else None
-        if future is not None and not future.done():
-            future.set_result(frame)
+        if future is not None:
+            _settle(future, frame)
 
     def ask_confirmation(self, action: dict[str, Any], asked_device: str) -> str:
         self._expire()

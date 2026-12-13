@@ -191,6 +191,9 @@ class DeviceRegistry:
         self._db.execute("""CREATE TABLE IF NOT EXISTS devices (
             id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
             created_at TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)""")
+        # Lets a revocation on one brain win over the older copy on another when they sync.
+        if "updated_at" not in {r[1] for r in self._db.execute("PRAGMA table_info(devices)")}:
+            self._db.execute("ALTER TABLE devices ADD COLUMN updated_at TEXT")
         self._db.commit()
 
     def pair(self, name: str, device_id: str | None = None) -> tuple[str, str]:
@@ -205,8 +208,9 @@ class DeviceRegistry:
         with self._lock:
             if self._db.execute("SELECT 1 FROM devices WHERE id=?", (device_id,)).fetchone():
                 raise ValueError(f"A device with id '{device_id}' already exists.")
-            self._db.execute("INSERT INTO devices VALUES (?,?,?,?,0)",
-                             (device_id, name, _hash(token), datetime.now(timezone.utc).isoformat()))
+            now = datetime.now(timezone.utc).isoformat()
+            self._db.execute("INSERT INTO devices (id, name, token_hash, created_at, revoked, updated_at) VALUES (?,?,?,?,0,?)",
+                             (device_id, name, _hash(token), now, now))
             self._db.commit()
         return device_id, token
 
@@ -227,7 +231,8 @@ class DeviceRegistry:
 
     def revoke(self, device_id: str) -> bool:
         with self._lock:
-            changed = self._db.execute("UPDATE devices SET revoked=1 WHERE id=?", (device_id,)).rowcount
+            changed = self._db.execute("UPDATE devices SET revoked=1, updated_at=? WHERE id=?",
+                                       (datetime.now(timezone.utc).isoformat(), device_id)).rowcount
             self._db.commit()
         return bool(changed)
 
@@ -239,6 +244,8 @@ class DeviceRegistry:
 def main(argv: list[str] | None = None) -> int:
     """``python -m ira_os.devices add|list|revoke`` — manage paired devices."""
     import os
+    from .envfile import load_env_file
+    load_env_file()
     args = list(sys.argv[1:] if argv is None else argv)
     registry = DeviceRegistry(os.getenv("IRA_DB", "ira_memory.db"))
     try:
