@@ -118,6 +118,8 @@ def main(argv: list[str] | None = None) -> int:
     """``python -m ira_os.backup export|restore|verify|now|latest`` for the database at IRA_DB."""
     import os
     import sys
+    from .envfile import load_env_file
+    load_env_file()
     args = list(sys.argv[1:] if argv is None else argv)
     db_path = os.getenv("IRA_DB", "ira_memory.db")
     backup_dir = os.getenv("IRA_BACKUP_DIR", str(Path(db_path).resolve().parent / "backups"))

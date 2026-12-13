@@ -48,12 +48,13 @@ def _validate(model: type[BaseModel], data: Any) -> Any:
 
 def create_app(assistant: IraAssistant | None = None, token: str | None = None,
                registry: DeviceRegistry | None = None, hub: DeviceHub | None = None,
-               db_path: str | None = None, backup_dir: str | None = None) -> FastAPI:
+               db_path: str | None = None, backup_dir: str | None = None, sync: Any = None) -> FastAPI:
     secret = token if token is not None else os.getenv("IRA_TOKEN", "")
     if len(secret) < 16:
         raise ValueError("IRA_TOKEN must be set to at least 16 characters.")
     selected, devices = assistant, registry
     backups: dict[str, Any] = {"db": db_path, "dir": backup_dir, "keep": 14}
+    engine: dict[str, Any] = {"sync": sync}
     hub = hub or DeviceHub()
 
     @asynccontextmanager
@@ -68,6 +69,11 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None,
             selected = runtime.assistant
             devices = devices or runtime.registry
             backups.update(db=runtime.db_path, dir=runtime.backup_dir or None, keep=runtime.backup_keep)
+            engine["sync"] = engine["sync"] or runtime.sync
+            if runtime.sync is not None and runtime.sync_peer:
+                from .sync import sync_loop
+                tasks.append(asyncio.create_task(sync_loop(runtime.sync, runtime.sync_peer, secret, runtime.sync_interval)))
+                logger.info("Standby brain: syncing with %s every %.0fs", runtime.sync_peer, runtime.sync_interval)
             closers = runtime.closers
             if runtime.backup_dir:
                 tasks.append(asyncio.create_task(backup_loop(runtime.db_path, runtime.backup_dir, runtime.backup_keep)))
@@ -151,6 +157,24 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None,
     async def confirm_http(body: ConfirmRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
         caller = require(authorization)
         return await confirm(caller.device_id or body.device_id, body)
+
+    def require_admin(header: str | None) -> None:
+        if require(header).device_id is not None:
+            raise HTTPException(status_code=403, detail="Admin token required")
+        if engine["sync"] is None:
+            raise HTTPException(status_code=404, detail="Sync is not available")
+
+    @app.get("/v1/sync/changes")
+    async def sync_changes(since: int = 0, limit: int = 500, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        """Memory changes after ``since``, for the standby brain. Admin token only."""
+        require_admin(authorization)
+        return await asyncio.to_thread(engine["sync"].changes, since, limit)
+
+    @app.post("/v1/sync/apply")
+    async def sync_apply(body: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        """Merge the standby brain's changes into this one. Admin token only."""
+        require_admin(authorization)
+        return {"applied": await asyncio.to_thread(engine["sync"].apply, body)}
 
     @app.get("/v1/backup/latest")
     async def latest_backup_file(authorization: str | None = Header(default=None)) -> FileResponse:

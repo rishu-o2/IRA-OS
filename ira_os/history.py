@@ -41,7 +41,7 @@ class SQLiteHistory:
 
     def recent(self, owner_id: str, limit: int = 20) -> list[dict[str, str]]:
         with self._lock:
-            rows = self._db.execute("SELECT role, content FROM conversation WHERE owner_id=? ORDER BY seq DESC LIMIT ?",
+            rows = self._db.execute("SELECT role, content FROM conversation WHERE owner_id=? ORDER BY created_at DESC, seq DESC LIMIT ?",
                                     (owner_id, limit)).fetchall()
         return [{"role": r[0], "content": r[1]} for r in reversed(rows)]
 

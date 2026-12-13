@@ -49,7 +49,9 @@ class SQLiteMemoryStore(MemoryStore):
         with self._lock:
             if record.id in self._index.all_ids():
                 raise DuplicateMemory(f"Memory record with id '{record.id}' already exists.")
-            self._db.execute("INSERT INTO memories VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", self._values(record))
+            self._db.execute("INSERT INTO memories (id,owner_id,namespace,title,content,metadata,tags,importance,"
+                             "created_at,updated_at,last_accessed,access_count) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                             self._values(record))
             self._db.commit()
             self._index.add(record)
 

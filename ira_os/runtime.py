@@ -14,6 +14,7 @@ from .devices import DeviceRegistry
 from .history import SQLiteHistory
 from .llm import GeminiProvider
 from .persistence import PersistentMemoryManager, SQLiteMemoryStore
+from .sync import SyncEngine
 
 
 @dataclass
@@ -24,6 +25,10 @@ class Runtime:
     backup_dir: str
     backup_keep: int
     closers: list[Callable[[], None]] = field(default_factory=list)
+    sync: SyncEngine | None = None
+    # Set only on the standby brain: the main brain's http(s) address to stay in sync with.
+    sync_peer: str = ""
+    sync_interval: float = 60.0
 
 
 def create_runtime() -> Runtime:
@@ -37,9 +42,11 @@ def create_runtime() -> Runtime:
     registry = DeviceRegistry(db_path)
     backup_dir = os.getenv("IRA_BACKUP_DIR", str(Path(db_path).resolve().parent / "backups"))
     keep = int(os.getenv("IRA_BACKUP_KEEP", "14"))
+    sync = SyncEngine(db_path, store)
     assistant = IraAssistant(GeminiProvider(), manager, owner_id="owner", history=history)
     return Runtime(assistant, registry, db_path, backup_dir if keep > 0 else "", keep,
-                   [store.close, history.close, registry.close])
+                   [store.close, history.close, registry.close, sync.close], sync,
+                   os.getenv("IRA_SYNC_PEER", "").strip(), float(os.getenv("IRA_SYNC_INTERVAL", "60")))
 
 
 def create_assistant() -> IraAssistant:
