@@ -4,13 +4,15 @@ IRA-OS is the persistent brain for one owner's personal voice assistant. It runs
 
 ## Architecture
 
-`core/` is the frozen kernel: memory interfaces, planning, lifecycle, security, and the Android mock bridges. The `ira_os/` package adds SQLite persistence, a Gemini language provider, the conversational assistant, and a small FastAPI service. Conversation currently sits beside `BrainManager`; it does not dispatch actions through the kernel yet. Returned device actions are proposals. Device agents must enforce `requires_confirmation` before running sensitive actions.
+`core/` is the frozen kernel: memory interfaces, planning, lifecycle, security, and the Android mock bridges. The `ira_os/` package adds SQLite persistence, a Gemini language provider, the conversational assistant, the device hub, and a small FastAPI service. Conversation currently sits beside `BrainManager`; it does not dispatch actions through the kernel yet.
 
-SQLite stores all memory record fields and uses WAL mode. Stored facts are attached to prompts as untrusted data, while recent conversation turns live in process memory.
+**Devices.** Each device agent reports its capabilities and their exact argument formats. The model is told which device the owner is speaking on and what every connected device can do. The brain checks each returned action against the target device's capabilities and argument schema. Actions for the speaking device return in the reply. Actions for another connected device are sent to it, and its result comes back with the reply. Sensitive actions on another device must first be confirmed on the device the owner is speaking to. Device agents still validate everything they run. See [docs/DEVICE_PROTOCOL.md](docs/DEVICE_PROTOCOL.md).
+
+**Memory.** One SQLite file (WAL mode) holds facts, the full conversation history shared by all devices, and paired devices. Each prompt gets the 10 most important facts plus the facts most related to the message (30 in total), and the last 20 conversation turns. Stored facts are attached as untrusted data. A backup copy of the database is written at startup and every 24 hours.
 
 ## Run the service
 
-Use Python 3.14 and install the allowed service dependencies (`fastapi`, `uvicorn`, `pydantic`) plus the project's test dependency (`pytest`). Set the required secrets in the environment:
+Use Python 3.14 and install the allowed service dependencies (`fastapi`, `uvicorn`, `pydantic`, and `websockets`, which uvicorn needs to accept device WebSocket connections; `python -m pip install -r requirements.txt` installs them all) plus the project's test dependency (`pytest`). Set the required secrets in the environment:
 
 ```powershell
 $env:IRA_TOKEN = "use-a-random-secret-at-least-16-characters"
@@ -26,8 +28,22 @@ Optional settings:
 | `IRA_HOST` | `127.0.0.1` | Listener address; set to the laptop's Tailscale IP for tailnet access |
 | `IRA_PORT` | `8765` | Listener port |
 | `GEMINI_MODEL` | `gemini-3.1-flash-lite` | Gemini model name |
+| `IRA_BACKUP_DIR` | `backups` next to the database | Where daily database copies go; put this on another disk or synced folder |
+| `IRA_BACKUP_KEEP` | `14` | Number of copies kept; `0` turns backups off |
 
-`IRA_TOKEN` must contain at least 16 characters. The service refuses to start without it. `GET /health` is public; `/v1/chat` and `/v1/device` require `Authorization: Bearer <IRA_TOKEN>`. The HTTP body contains `text`, `device_id`, and a list of `capabilities`.
+`IRA_TOKEN` must contain at least 16 characters. The service refuses to start without it. `GET /health` is public. Every other endpoint requires `Authorization: Bearer <token>`. The token is either `IRA_TOKEN` (admin) or a device token. The HTTP body contains `text`, `device_id`, a list of `capabilities`, and optionally `platform` (`windows` or `android`).
+
+## Pairing devices
+
+Give each device its own token, so a lost phone can be cut off without changing the others:
+
+```powershell
+python -m ira_os.devices add "Rishu's phone" phone
+python -m ira_os.devices list
+python -m ira_os.devices revoke phone
+```
+
+`add` prints the token once; enter it in the device app. Only a hash of each token is stored.
 
 For Tailscale, install and sign in on the laptop and each device, then configure `IRA_HOST` to the laptop's Tailscale IPv4 address and permit the selected port in the Windows firewall for the Tailscale network. Connect to `http://<laptop-tailscale-ip>:8765`; keep the bearer token private. Leave `IRA_HOST` at its loopback default when only using the laptop.
 

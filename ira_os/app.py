@@ -1,44 +1,137 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
+import json
+import logging
 import os
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
 from .assistant import IraAssistant
-from .runtime import create_assistant
+from .devices import DeviceInfo, DeviceRegistry, parse_capabilities, valid_device_id
+from .hub import Connection, DeviceHub
+
+logger = logging.getLogger(__name__)
 
 
 class ChatRequest(BaseModel):
     text: str = Field(max_length=4000)
-    device_id: str
-    capabilities: list[str] = Field(default_factory=list, max_length=100)
+    device_id: str = Field(max_length=64)
+    capabilities: list[Any] = Field(default_factory=list, max_length=100)
+    platform: str = Field(default="", max_length=32)
 
 
-def create_app(assistant: IraAssistant | None = None, token: str | None = None) -> FastAPI:
+class ConfirmRequest(BaseModel):
+    id: str = Field(max_length=64)
+    approve: bool
+    device_id: str = Field(default="", max_length=64)
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Who is calling: a paired device (fixed id) or the owner's admin token."""
+
+    device_id: str | None
+    name: str = ""
+
+
+def _validate(model: type[BaseModel], data: Any) -> Any:
+    return model.model_validate(data) if hasattr(model, "model_validate") else model.parse_obj(data)
+
+
+def create_app(assistant: IraAssistant | None = None, token: str | None = None,
+               registry: DeviceRegistry | None = None, hub: DeviceHub | None = None) -> FastAPI:
     secret = token if token is not None else os.getenv("IRA_TOKEN", "")
     if len(secret) < 16:
         raise ValueError("IRA_TOKEN must be set to at least 16 characters.")
-    selected = assistant
+    selected, devices = assistant, registry
+    hub = hub or DeviceHub()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        nonlocal selected
+        nonlocal selected, devices
+        closers: list[Any] = []
+        tasks: list[asyncio.Task] = []
         if selected is None:
-            selected = create_assistant()
+            from .backup import backup_loop
+            from .runtime import create_runtime
+            runtime = create_runtime()
+            selected = runtime.assistant
+            devices = devices or runtime.registry
+            closers = runtime.closers
+            if runtime.backup_dir:
+                tasks.append(asyncio.create_task(backup_loop(runtime.db_path, runtime.backup_dir, runtime.backup_keep)))
         yield
-        if selected is not None:
-            close = getattr(getattr(selected.memory, "_store", None), "close", None)
-            if close:
-                close()
+        for task in tasks:
+            task.cancel()
+        for close in closers:
+            close()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
-    def authorized(value: str | None) -> bool:
-        return bool(value and value.startswith("Bearer ") and hmac.compare_digest(value[7:], secret))
+    def authenticate(header: str | None) -> Caller | None:
+        if not header or not header.startswith("Bearer "):
+            return None
+        value = header[7:]
+        if hmac.compare_digest(value.encode(), secret.encode()):
+            return Caller(None)
+        paired = devices.authenticate(value) if devices is not None else None
+        return Caller(paired.id, paired.name) if paired else None
+
+    def require(header: str | None) -> Caller:
+        caller = authenticate(header)
+        if caller is None:
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        if selected is None:
+            raise HTTPException(status_code=503, detail="Assistant is starting")
+        return caller
+
+    async def answer(text: str, speaker: DeviceInfo, reported_id: str, supports_confirm: bool) -> dict[str, Any]:
+        """Run one request and route its actions; returns the reply frame body."""
+        assert selected is not None
+        others = [d for d in hub.online() if d.id != speaker.id]
+        result = await selected.handle(text, selected.owner_id, speaker.id, list(speaker.capabilities),
+                                       devices=[speaker, *others], platform=speaker.platform)
+        local, remote, confirmations = [], [], []
+        for action in result.actions:
+            if action["device"] == speaker.id:
+                # Older agents compare against the id they sent, so echo it back.
+                local.append({**action, "device": reported_id})
+            elif action.get("requires_confirmation"):
+                if supports_confirm:
+                    confirmations.append({"id": hub.ask_confirmation(action, speaker.id), "device": action["device"],
+                                          "capability": action["capability"], "args": action["args"]})
+            else:
+                remote.append(action)
+        dispatched = list(await asyncio.gather(*(hub.dispatch(a, from_device=speaker.id) for a in remote)))
+        reply = result.reply
+        problems = [d["message"] for d in dispatched if d["status"] != "done" and d["message"]]
+        if problems:
+            reply = f"{reply} ({' '.join(problems)})".strip()
+        return {"reply": reply, "actions": local, "remembered": result.remembered,
+                "dispatched": dispatched, "confirmations": confirmations}
+
+    def speaker_for(caller: Caller, body: ChatRequest) -> DeviceInfo:
+        device_id = caller.device_id or body.device_id
+        live = next((d for d in hub.online() if d.id == device_id), None)
+        if live is not None and not body.capabilities:
+            return live
+        return DeviceInfo(device_id, caller.name or device_id, body.platform,
+                          parse_capabilities(body.capabilities, body.platform))
+
+    async def confirm(caller_id: str, body: ConfirmRequest) -> dict[str, Any]:
+        action = hub.take_confirmation(body.id, caller_id)
+        if action is None:
+            return {"id": body.id, "status": "expired", "message": "That request expired or was already answered."}
+        if not body.approve:
+            return {"id": body.id, "status": "cancelled", "message": "Cancelled."}
+        outcome = await hub.dispatch(action, from_device=caller_id, confirmed=True)
+        return {"id": body.id, **outcome}
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -46,34 +139,121 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None) 
 
     @app.post("/v1/chat")
     async def chat(body: ChatRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        if not authorized(authorization):
-            raise HTTPException(status_code=401, detail="Unauthorized")
-        if selected is None:
-            raise HTTPException(status_code=503, detail="Assistant is starting")
-        reply = await selected.handle(body.text, selected.owner_id, body.device_id, body.capabilities)
-        return {"reply": reply.reply, "actions": reply.actions, "remembered": reply.remembered}
+        caller = require(authorization)
+        return await answer(body.text, speaker_for(caller, body), body.device_id, supports_confirm=True)
+
+    @app.post("/v1/confirm")
+    async def confirm_http(body: ConfirmRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        caller = require(authorization)
+        return await confirm(caller.device_id or body.device_id, body)
+
+    @app.get("/v1/devices")
+    async def list_devices(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        require(authorization)
+        online = {d.id: d for d in hub.online()}
+        paired = [{"id": d.id, "name": d.name, "online": d.id in online}
+                  for d in (devices.list() if devices is not None else []) if not d.revoked]
+        return {"online": [d.describe() for d in online.values()], "paired": paired}
 
     @app.websocket("/v1/device")
     async def device_socket(socket: WebSocket) -> None:
-        if not authorized(socket.headers.get("authorization")):
+        caller = authenticate(socket.headers.get("authorization"))
+        if caller is None:
             await socket.close(code=1008)
             return
         await socket.accept()
         if selected is None:
             await socket.close(code=1011)
             return
+        send_lock = asyncio.Lock()
+        conn: Connection | None = None
+        reported_id = ""
+        tasks: set[asyncio.Task] = set()
+
+        async def send(frame: dict[str, Any]) -> None:
+            async with send_lock:
+                await socket.send_json(frame)
+
+        async def run_request(request_id: Any, text: str) -> None:
+            assert conn is not None
+            try:
+                body = await answer(text, conn.info, reported_id, supports_confirm=True)
+                await send({"type": "reply", "id": request_id, **body})
+            except Exception:
+                logger.exception("Request failed")
+                await send({"type": "error", "id": request_id, "error": "Internal error"})
+
+        async def run_confirm(frame: dict[str, Any]) -> None:
+            assert conn is not None
+            try:
+                body = _validate(ConfirmRequest, frame)
+                await send({"type": "confirm_result", **await confirm(conn.info.id, body)})
+            except Exception:
+                await send({"type": "error", "id": frame.get("id"), "error": "Invalid confirmation"})
+
+        def spawn(coro: Any) -> None:
+            task = asyncio.create_task(coro)
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
         try:
             while True:
-                data = await socket.receive_json()
                 try:
-                    body = ChatRequest.model_validate(data) if hasattr(ChatRequest, "model_validate") else ChatRequest.parse_obj(data)
-                except Exception:
-                    await socket.send_json({"error": "Invalid request"})
+                    data = json.loads(await socket.receive_text())
+                except ValueError:
+                    await send({"type": "error", "error": "Frames must be JSON"})
                     continue
-                reply = await selected.handle(body.text, selected.owner_id, body.device_id, body.capabilities)
-                await socket.send_json({"reply": reply.reply, "actions": reply.actions, "remembered": reply.remembered})
-        except WebSocketDisconnect:
-            return
+                kind = data.get("type") if isinstance(data, dict) else None
+                if kind is None:
+                    # Version 1: one request frame, one reply frame, no "type".
+                    try:
+                        body = _validate(ChatRequest, data)
+                    except Exception:
+                        await send({"error": "Invalid request"})
+                        continue
+                    try:
+                        await send(await answer(body.text, speaker_for(caller, body), body.device_id, supports_confirm=True))
+                    except Exception:
+                        logger.exception("Request failed")
+                        await send({"error": "Internal error"})
+                elif kind == "hello":
+                    device_id = caller.device_id or data.get("device_id")
+                    if not valid_device_id(device_id):
+                        await send({"type": "error", "error": "Invalid device_id"})
+                        continue
+                    platform = data.get("platform") if isinstance(data.get("platform"), str) else ""
+                    name = data.get("name") if isinstance(data.get("name"), str) else ""
+                    info = DeviceInfo(device_id, (name or caller.name or device_id)[:80], platform[:32],
+                                      parse_capabilities(data.get("capabilities"), platform))
+                    if conn is not None:
+                        hub.disconnect(conn)
+                    conn = hub.connect(info, send)
+                    reported_id = data.get("device_id") if isinstance(data.get("device_id"), str) else device_id
+                    await send({"type": "welcome", "device_id": device_id,
+                                "devices": [d.describe() for d in hub.online()]})
+                elif conn is None:
+                    await send({"type": "error", "id": data.get("id"), "error": "Send hello first"})
+                elif kind == "request":
+                    text = data.get("text")
+                    if not isinstance(text, str) or not text.strip() or len(text) > 4000:
+                        await send({"type": "error", "id": data.get("id"), "error": "Invalid request"})
+                        continue
+                    spawn(run_request(data.get("id"), text))
+                elif kind == "action_result":
+                    hub.resolve(conn, data)
+                elif kind == "confirm":
+                    spawn(run_confirm(data))
+                elif kind == "ping":
+                    await send({"type": "pong"})
+                else:
+                    await send({"type": "error", "id": data.get("id"), "error": "Unknown frame type"})
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            if conn is not None:
+                hub.disconnect(conn)
+            for task in tasks:
+                task.cancel()
 
     return app
 
