@@ -5,11 +5,13 @@ import hmac
 import json
 import logging
 import os
+from pathlib import Path
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from .assistant import IraAssistant
@@ -45,11 +47,13 @@ def _validate(model: type[BaseModel], data: Any) -> Any:
 
 
 def create_app(assistant: IraAssistant | None = None, token: str | None = None,
-               registry: DeviceRegistry | None = None, hub: DeviceHub | None = None) -> FastAPI:
+               registry: DeviceRegistry | None = None, hub: DeviceHub | None = None,
+               db_path: str | None = None, backup_dir: str | None = None) -> FastAPI:
     secret = token if token is not None else os.getenv("IRA_TOKEN", "")
     if len(secret) < 16:
         raise ValueError("IRA_TOKEN must be set to at least 16 characters.")
     selected, devices = assistant, registry
+    backups: dict[str, Any] = {"db": db_path, "dir": backup_dir, "keep": 14}
     hub = hub or DeviceHub()
 
     @asynccontextmanager
@@ -63,6 +67,7 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None,
             runtime = create_runtime()
             selected = runtime.assistant
             devices = devices or runtime.registry
+            backups.update(db=runtime.db_path, dir=runtime.backup_dir or None, keep=runtime.backup_keep)
             closers = runtime.closers
             if runtime.backup_dir:
                 tasks.append(asyncio.create_task(backup_loop(runtime.db_path, runtime.backup_dir, runtime.backup_keep)))
@@ -146,6 +151,20 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None,
     async def confirm_http(body: ConfirmRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
         caller = require(authorization)
         return await confirm(caller.device_id or body.device_id, body)
+
+    @app.get("/v1/backup/latest")
+    async def latest_backup_file(authorization: str | None = Header(default=None)) -> FileResponse:
+        """Download the newest memory backup. Admin token only; used to keep a copy on the laptop."""
+        caller = require(authorization)
+        if caller.device_id is not None:
+            raise HTTPException(status_code=403, detail="Admin token required")
+        if not backups["db"] or not backups["dir"]:
+            raise HTTPException(status_code=404, detail="Backups are turned off")
+        from .backup import backup_database, latest_backup
+        newest = latest_backup(backups["dir"], Path(backups["db"]).stem)
+        if newest is None:
+            newest = await asyncio.to_thread(backup_database, backups["db"], backups["dir"], backups["keep"])
+        return FileResponse(newest, media_type="application/vnd.sqlite3", filename=newest.name)
 
     @app.get("/v1/devices")
     async def list_devices(authorization: str | None = Header(default=None)) -> dict[str, Any]:
