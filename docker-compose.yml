@@ -1,0 +1,25 @@
+# Run on the server with:  docker compose up -d --build
+# Only this machine can reach port 8765; Tailscale Serve publishes it to your devices over HTTPS.
+services:
+  ira-os:
+    build: .
+    image: ira-os:latest
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

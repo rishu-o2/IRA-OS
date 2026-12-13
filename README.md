@@ -10,6 +10,21 @@ IRA-OS is the persistent brain for one owner's personal voice assistant. It runs
 
 **Memory.** One SQLite file (WAL mode) holds facts, the full conversation history shared by all devices, and paired devices. Each prompt gets the 10 most important facts plus the facts most related to the message (30 in total), and the last 20 conversation turns. Stored facts are attached as untrusted data. A backup copy of the database is written at startup and every 24 hours.
 
+## Run it on an always-on server
+
+To keep the assistant running when your laptop is off, run the brain in Docker on a small VPS and reach it over Tailscale HTTPS. See [deploy/DEPLOY.md](deploy/DEPLOY.md). That covers server setup, moving your memory, encrypted cloud backups and the laptop backup copy.
+
+Backup commands, which work anywhere `IRA_DB` points:
+
+```powershell
+python -m ira_os.backup now                    # write a backup into IRA_BACKUP_DIR
+python -m ira_os.backup export my-copy.db      # one consistent file, safe while the brain runs
+python -m ira_os.backup verify my-copy.db
+python -m ira_os.backup restore my-copy.db --force   # stop the brain first; the old database is kept
+```
+
+`GET /v1/backup/latest` downloads the newest backup with the admin token (device tokens are refused).
+
 ## Run the service
 
 Use Python 3.14 and install the allowed service dependencies (`fastapi`, `uvicorn`, `pydantic`, and `websockets`, which uvicorn needs to accept device WebSocket connections; `python -m pip install -r requirements.txt` installs them all) plus the project's test dependency (`pytest`). Set the required secrets in the environment:
