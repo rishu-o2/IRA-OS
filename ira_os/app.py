@@ -24,7 +24,8 @@ logger = logging.getLogger(__name__)
 class ChatRequest(BaseModel):
     text: str = Field(max_length=4000)
     device_id: str = Field(max_length=64)
-    capabilities: list[Any] = Field(default_factory=list, max_length=100)
+    # At most MAX_CAPABILITIES, checked in code: pydantic 1 (used on Android) can't limit list length.
+    capabilities: list[Any] = Field(default_factory=list)
     platform: str = Field(default="", max_length=32)
 
 
@@ -42,8 +43,14 @@ class Caller:
     name: str = ""
 
 
+MAX_CAPABILITIES = 100
+
+
 def _validate(model: type[BaseModel], data: Any) -> Any:
-    return model.model_validate(data) if hasattr(model, "model_validate") else model.parse_obj(data)
+    value = model.model_validate(data) if hasattr(model, "model_validate") else model.parse_obj(data)
+    if isinstance(value, ChatRequest) and len(value.capabilities) > MAX_CAPABILITIES:
+        raise ValueError("Too many capabilities")
+    return value
 
 
 def create_app(assistant: IraAssistant | None = None, token: str | None = None,
@@ -151,6 +158,8 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None,
     @app.post("/v1/chat")
     async def chat(body: ChatRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
         caller = require(authorization)
+        if len(body.capabilities) > MAX_CAPABILITIES:
+            raise HTTPException(status_code=422, detail="Too many capabilities")
         return await answer(body.text, speaker_for(caller, body), body.device_id, supports_confirm=True)
 
     @app.post("/v1/confirm")
@@ -267,7 +276,7 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None,
                     platform = data.get("platform") if isinstance(data.get("platform"), str) else ""
                     name = data.get("name") if isinstance(data.get("name"), str) else ""
                     info = DeviceInfo(device_id, (name or caller.name or device_id)[:80], platform[:32],
-                                      parse_capabilities(data.get("capabilities"), platform))
+                                      parse_capabilities(data["capabilities"][:MAX_CAPABILITIES] if isinstance(data.get("capabilities"), list) else [], platform))
                     if conn is not None:
                         hub.disconnect(conn)
                     conn = hub.connect(info, send)

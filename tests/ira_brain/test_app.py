@@ -32,3 +32,9 @@ def test_websocket_auth_and_round_trip(client):
     with client.websocket_connect("/v1/device", headers={"Authorization":"Bearer 0123456789abcdef"}) as websocket:
         websocket.send_json({"text":"hi", "device_id":"pc", "capabilities":[]})
         assert websocket.receive_json()["reply"] == "hello"
+
+
+def test_too_many_capabilities_is_rejected(client):
+    payload = {"text": "hi", "device_id": "pc", "capabilities": [f"c{i}" for i in range(101)]}
+    response = client.post("/v1/chat", json=payload, headers={"Authorization": "Bearer 0123456789abcdef"})
+    assert response.status_code == 422

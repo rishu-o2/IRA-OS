@@ -1,0 +1,8 @@
+# Pure-Python packages for running the brain inside the IRA Brain Android app (Chaquopy).
+# pydantic 2 needs pydantic-core, which is compiled Rust with no Android build, so the app
+# uses pydantic 1 and a FastAPI release that still supports it. wsproto replaces websockets
+# (whose speedups are compiled C) for uvicorn's WebSocket support.
+fastapi==0.115.14
+pydantic==1.10.24
+uvicorn==0.34.3
+wsproto==1.2.0
