@@ -27,7 +27,7 @@ python -m ira_os.backup restore my-copy.db --force   # stop the brain first; the
 
 ## Run the service
 
-Use Python 3.14 and install the allowed service dependencies (`fastapi`, `uvicorn`, `pydantic`, and `websockets`, which uvicorn needs to accept device WebSocket connections; `python -m pip install -r requirements.txt` installs them all) plus the project's test dependency (`pytest`). Set the required secrets in the environment:
+Use Python 3.14 and install the allowed service dependencies (`fastapi`, `uvicorn`, `pydantic`, and `websockets`, which uvicorn needs to accept device WebSocket connections; `python -m pip install -r requirements.txt` installs them all). For tests, install `requirements-dev.txt` instead, which adds `pytest` and `httpx2`. Set the required secrets in the environment:
 
 ```powershell
 $env:IRA_TOKEN = "use-a-random-secret-at-least-16-characters"
@@ -83,5 +83,6 @@ Type `/quit` to leave. The REPL uses the same SQLite memory database as the serv
 ## Tests
 
 ```powershell
+python -m pip install -r requirements-dev.txt
 python -m pytest
 ```

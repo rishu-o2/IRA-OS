@@ -12,10 +12,7 @@ RUN useradd --create-home --uid 10001 ira && mkdir /data && chown ira:ira /data
 
 WORKDIR /app
 COPY requirements.txt .
-# pytest is only for development.
-RUN grep -v '^pytest' requirements.txt > /tmp/runtime.txt \
-    && pip install --no-cache-dir -r /tmp/runtime.txt \
-    && rm /tmp/runtime.txt
+RUN pip install --no-cache-dir -r requirements.txt
 COPY core core
 COPY ira_os ira_os
 
