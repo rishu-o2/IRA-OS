@@ -20,22 +20,32 @@ Everything travels over Tailscale (private and encrypted), so nothing is open to
 
 Install Tailscale on the old phone, your phone and the laptop, and sign in with the same account. In the Tailscale admin page, under **DNS**, turn on **MagicDNS**. Note each device's name, for example `old-phone.your-tailnet.ts.net`.
 
-## 2. The old phone (main brain)
+## 2. The old phone (main brain): the IRA Brain app
 
-1. Install **Termux** and **Termux:Boot** from **F-Droid** (the Play Store version of Termux is outdated). Open Termux:Boot once.
-2. In Android settings, set **Termux**, **Termux:Boot** and **Tailscale** to *Battery: Unrestricted*. Keep the phone on charger and Wi-Fi, and keep Tailscale switched on.
-3. In Termux:
+The **IRA Brain** app runs the brain inside a normal Android app, with no Termux needed. It needs a 64-bit phone (Android 9 or newer; almost every phone from 2017 on).
 
-   ```sh
-   pkg install -y curl
-   curl -fsSLO https://raw.githubusercontent.com/rishu-o2/IRA-OS/main/deploy/termux/setup-termux.sh
-   bash setup-termux.sh
-   ```
+1. Get `brain-debug.apk`. Either download the **ira-brain-debug-apk** artifact from the latest CI run of IRA-Android (GitHub → Actions → CI), or build it yourself (see the IRA-Android README). Copy it to the old phone and install it. Android asks you to allow installs from your file manager or browser the first time.
+2. Open **IRA Brain**:
+   - **Admin token:** paste the `IRA_TOKEN` your laptop brain uses, so both brains share it. If you have no token yet, tap **Make a new token**, and later use **Copy token** to put it on the laptop.
+   - **Gemini API key:** paste it.
+   - Tap **Save settings**, then **Start**. Allow notifications if asked.
+   - Tap **Allow background running** and allow it, so Android doesn't stop the brain.
+3. Keep the phone on charger and Wi-Fi, and keep Tailscale switched on. The app waits for Tailscale, listens only on the phone's Tailscale address, and starts again after a reboot.
 
-   It asks for the **admin token**: paste the `IRA_TOKEN` your laptop brain already uses, so both brains share it. It also asks for your **Gemini API key**. If a package has no ready-made build for the phone, the script builds it, which can take 10–30 minutes.
-4. If the script says so, close Termux completely, open it again, and run `sv-enable ira-brain`.
+When it shows **Running**, check it from the laptop: open `http://old-phone.your-tailnet.ts.net:8765/health` in a browser. It should show `{"status":"ok"}`.
 
-Check it from the laptop: open `http://old-phone.your-tailnet.ts.net:8765/health` in a browser. It should show `{"status":"ok"}`.
+<details><summary>Alternative: Termux instead of the app</summary>
+
+Install **Termux** and **Termux:Boot** from F-Droid, set them and Tailscale to *Battery: Unrestricted*, then in Termux:
+
+```sh
+pkg install -y curl
+curl -fsSLO https://raw.githubusercontent.com/rishu-o2/IRA-OS/main/deploy/termux/setup-termux.sh
+bash setup-termux.sh
+```
+
+The script asks for the admin token and Gemini key. If a package has no ready-made build for the phone, it builds it, which takes 10–30 minutes.
+</details>
 
 ## 3. Move your memory to the old phone (once)
 
@@ -46,14 +56,9 @@ cd E:\IRA\IRA-OS
 .venv\Scripts\python.exe -m ira_os.backup export ira_memory-export.db
 ```
 
-Copy `ira_memory-export.db` to the phone's Downloads folder (USB cable, or any file-sharing app). Then in Termux:
+Copy `ira_memory-export.db` to the old phone (USB cable, or any file-sharing app). In **IRA Brain**, tap **Import memory**, pick the file, and confirm. The app stops the brain, replaces its memory (keeping the old one as a copy), and starts it again. Your paired devices move with the memory.
 
-```sh
-termux-setup-storage          # once, to let Termux read Downloads
-cd ~/ira-os && sv down ira-brain
-.venv/bin/python -m ira_os.backup restore ~/storage/downloads/ira_memory-export.db --force
-sv up ira-brain
-```
+With Termux instead: `termux-setup-storage`, then `cd ~/ira-os && sv down ira-brain && .venv/bin/python -m ira_os.backup restore ~/storage/downloads/ira_memory-export.db --force && sv up ira-brain`.
 
 ## 4. The laptop (standby brain)
 
@@ -68,7 +73,7 @@ It asks for the same admin token and your Gemini key. It then starts the standby
 
 ## 5. Point your devices at both brains (main first)
 
-- **Pair devices once, on the main brain** (pairings sync to the standby). In Termux: `cd ~/ira-os && .venv/bin/python -m ira_os.devices add "Phone" phone`.
+- **Pair devices once, on the main brain** (pairings sync to the standby). In IRA Brain: **Paired devices** → enter a name → **Pair device**, then copy the token it shows once. With Termux: `cd ~/ira-os && .venv/bin/python -m ira_os.devices add "Phone" phone`.
 - **Windows app:** set `IRA_BRAIN_URL=ws://old-phone.your-tailnet.ts.net:8765/v1/device,ws://127.0.0.1:8765/v1/device`. That's the main brain, then the laptop's own standby.
 - **Android app:** Settings → **Brain URL** `ws://old-phone.your-tailnet.ts.net:8765/v1/device`, and **Standby brain URL** `ws://your-laptop.your-tailnet.ts.net:8765/v1/device`.
 
@@ -76,7 +81,7 @@ These addresses use `ws://` because Tailscale already encrypts everything betwee
 
 ## 6. Backups (all free)
 
-- **On the phone:** a daily copy in `~/ira-os/data/backups`, keeping 14.
+- **On the phone:** a daily copy inside the app (or `~/ira-os/data/backups` with Termux), keeping 14. **Export memory** in the app saves a copy anywhere you like.
 - **On the laptop:** the standby brain itself is a full, always-current copy. For dated copies as well, schedule `deploy/windows/install-backup-task.ps1 -BrainUrl http://old-phone.your-tailnet.ts.net:8765` (see DEPLOY.md, step 5).
 - **Off-site:** an encrypted copy to your free Google Drive can be added from the laptop later.
 
@@ -84,8 +89,9 @@ These addresses use `ws://` because Tailscale already encrypts everything betwee
 
 | Task | Where | Command |
 | --- | --- | --- |
-| Main brain status / log | Termux | `sv status ira-brain` · `tail -n 50 $PREFIX/var/log/sv/ira-brain/current` |
-| Restart main brain | Termux | `sv restart ira-brain` |
-| Update main brain | Termux | `cd ~/ira-os && git pull && sv restart ira-brain` |
+| Main brain status / log | IRA Brain app | The status card, and the **Log** button |
+| Restart main brain | IRA Brain app | **Stop**, then **Start** |
+| Update main brain | IRA Brain app | Install the newer `brain-debug.apk` over it (memory and settings stay) |
+| Main brain with Termux | Termux | `sv status ira-brain` · `sv restart ira-brain` · `cd ~/ira-os && git pull && sv restart ira-brain` |
 | Standby status | PowerShell | `Get-ScheduledTask "IRA standby brain"` |
 | Update standby | PowerShell | `cd E:\IRA\IRA-OS; git pull; Stop-ScheduledTask "IRA standby brain"; Start-ScheduledTask "IRA standby brain"` |

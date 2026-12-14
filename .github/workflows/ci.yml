@@ -20,6 +20,17 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
 
+  android-packages:
+    # The IRA Brain Android app runs this code on Python 3.13 with pydantic 1 (see requirements-android.txt).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-android.txt pytest httpx websockets
+      - run: python -m pytest -q tests/ira_brain
+
   deploy-scripts:
     runs-on: ubuntu-latest
     steps:
