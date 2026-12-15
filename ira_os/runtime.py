@@ -44,7 +44,11 @@ def create_runtime() -> Runtime:
     keep = int(os.getenv("IRA_BACKUP_KEEP", "14"))
     sync = SyncEngine(db_path, store)
     from .lookups import fetch
-    assistant = IraAssistant(GeminiProvider(), manager, owner_id="owner", history=history, lookup=fetch)
+    llm = GeminiProvider()
+    if os.getenv("IRA_FALLBACK_MODEL", "").strip().lower() not in {"off", "0", "none"}:
+        from .llm import FallbackProvider, OllamaProvider
+        llm = FallbackProvider(llm, OllamaProvider())  # answers offline when Gemini can't
+    assistant = IraAssistant(llm, manager, owner_id="owner", history=history, lookup=fetch)
     return Runtime(assistant, registry, db_path, backup_dir if keep > 0 else "", keep,
                    [store.close, history.close, registry.close, sync.close], sync,
                    os.getenv("IRA_SYNC_PEER", "").strip(), float(os.getenv("IRA_SYNC_INTERVAL", "60")))
