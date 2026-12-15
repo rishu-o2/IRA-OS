@@ -8,6 +8,8 @@ IRA-OS is the persistent brain for one owner's personal voice assistant. It runs
 
 **Devices.** Each device agent reports its capabilities and their exact argument formats. The model is told which device the owner is speaking on and what every connected device can do. The brain checks each returned action against the target device's capabilities and argument schema. Actions for the speaking device return in the reply. Actions for another connected device are sent to it, and its result comes back with the reply. Sensitive actions on another device must first be confirmed on the device the owner is speaking to. Device agents still validate everything they run. See [docs/DEVICE_PROTOCOL.md](docs/DEVICE_PROTOCOL.md).
 
+**Live data and secrets.** Questions about the weather (Open-Meteo), people, places and things (Wikipedia), and news, prices and scores (Brave Search, with a key) get that data fetched first and handed to Gemini as untrusted data, so it doesn't answer from memory. Codes, passwords, card numbers, API keys and this machine's own secret values are replaced with `[hidden]` before anything reaches Gemini, the shared history or memory. Both are adapted from [OpenUltron](https://github.com/codeWithNitish01/OpenUltron) (Apache 2.0) and use only Python's standard library, so they also run in the Android brain.
+
 **Memory.** One SQLite file (WAL mode) holds facts, the full conversation history shared by all devices, and paired devices. Each prompt gets the 10 most important facts plus the facts most related to the message (30 in total), and the last 20 conversation turns. Stored facts are attached as untrusted data. A backup copy of the database is written at startup and every 24 hours.
 
 ## Free setup: an old phone plus your laptop
@@ -48,6 +50,8 @@ Optional settings:
 | `IRA_PORT` | `8765` | Listener port |
 | `GEMINI_MODEL` | `gemini-3.1-flash-lite` | Gemini model name |
 | `IRA_BACKUP_DIR` | `backups` next to the database | Where daily database copies go; put this on another disk or synced folder |
+| `IRA_HOME_CITY` | none | City for weather questions that name no place ("will it rain tomorrow?") |
+| `BRAVE_SEARCH_API_KEY` | none | Turns on web search for news, prices and scores (free tier at brave.com/search/api); without it IRA says it can't check live information |
 | `IRA_BACKUP_KEEP` | `14` | Number of copies kept; `0` turns backups off |
 
 `IRA_TOKEN` must contain at least 16 characters. The service refuses to start without it. `GET /health` is public. Every other endpoint requires `Authorization: Bearer <token>`. The token is either `IRA_TOKEN` (admin) or a device token. The HTTP body contains `text`, `device_id`, a list of `capabilities`, and optionally `platform` (`windows` or `android`).
