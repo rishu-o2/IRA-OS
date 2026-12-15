@@ -154,7 +154,9 @@ class IraAssistant:
         devices = [d.describe() for d in catalog.values()]
         # The model has no clock: without this it can't answer "what's the time in London?" or
         # work out what "tomorrow" means. This machine's time zone stands in for the owner's.
-        now = (now or datetime.now()).astimezone()
+        # astimezone() on a time that already has a zone would move it to this machine's zone;
+        # only give a zone to one that has none (the machine's own clock).
+        now = now if now is not None and now.tzinfo is not None else (now or datetime.now()).astimezone()
         offset = now.strftime("%z")
         clock = f"{now.strftime('%A')}, {now.day} {now.strftime('%B %Y, %H:%M:%S')} (UTC{offset[:3]}:{offset[3:]})"
         return (
