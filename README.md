@@ -10,6 +10,8 @@ IRA-OS is the persistent brain for one owner's personal voice assistant. It runs
 
 **Live data and secrets.** Questions about the weather (Open-Meteo), people, places and things (Wikipedia), and news, prices and scores (Brave Search, with a key) get that data fetched first and handed to Gemini as untrusted data, so it doesn't answer from memory. Codes, passwords, card numbers, API keys and this machine's own secret values are replaced with `[hidden]` before anything reaches Gemini, the shared history or memory. Both are adapted from [OpenUltron](https://github.com/codeWithNitish01/OpenUltron) (Apache 2.0) and use only Python's standard library, so they also run in the Android brain.
 
+**Reminders.** "Remind me at 6 to call mum" is saved in the shared memory (namespace `reminders`), so the main and standby brains sync it like a fact. Every 5 seconds the brain looks for due reminders and sends an `announce` action to a connected device that can speak (the Windows laptop first). If none is online it keeps trying for 24 hours and then says the reminder was missed. "What are my reminders?" and "cancel my reminder" work too.
+
 **Memory.** One SQLite file (WAL mode) holds facts, the full conversation history shared by all devices, and paired devices. Each prompt gets the 10 most important facts plus the facts most related to the message (30 in total), and the last 20 conversation turns. Stored facts are attached as untrusted data. A backup copy of the database is written at startup and every 24 hours.
 
 ## Free setup: an old phone plus your laptop

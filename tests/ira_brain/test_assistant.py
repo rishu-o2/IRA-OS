@@ -54,4 +54,4 @@ def test_the_brain_is_told_the_owners_local_date_and_time():
 
     now = datetime(2026, 12, 16, 9, 5, tzinfo=timezone(timedelta(hours=5, minutes=30)))
     prompt = IraAssistant._system_prompt("phone", {}, [], now=now)
-    assert "current local date and time is Wednesday, 16 December 2026, 09:05 (UTC+05:30)" in prompt
+    assert "current local date and time is Wednesday, 16 December 2026, 09:05:00 (UTC+05:30)" in prompt
