@@ -7,11 +7,12 @@ from ira_os.redact import HIDDEN, looks_secret, redact
 
 # -- redaction ---------------------------------------------------------------------------------
 
+# Fake secrets are split in two so secret scanners don't mistake them for real keys.
 @pytest.mark.parametrize("raw, gone", [
-    ("key sk-or-v1-abcdefghijklmnopqrstuvwx end", "sk-or"),
-    ("nvapi-AbCdEfGhIjKlMnOpQrStUvWx12", "nvapi"),
-    ("gemini AIzaSyA1234567890abcdefghijklmnopqrstuv here", "AIza"),
-    ("bot 1234567890:AAHabcdefghijklmnopqrstuvwxyz0123456", "AAH"),
+    ("key sk-or-" "v1-abcdefghijklmnopqrstuvwx end", "sk-or"),
+    ("nvapi-" "AbCdEfGhIjKlMnOpQrStUvWx12", "nvapi"),
+    ("gemini AI" "zaSyA1234567890abcdefghijklmnopqrstuv here", "AIza"),
+    ("bot 1234567890:" "AAHabcdefghijklmnopqrstuvwxyz0123456", "AAH"),
     ("Your OTP is 482913, valid 10 minutes", "482913"),
     ("verification code: 5521", "5521"),
     ("my password: hunter2!", "hunter2"),
