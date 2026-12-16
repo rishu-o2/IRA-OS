@@ -45,3 +45,13 @@ async def test_malformed_and_provider_error_fallbacks():
     assistant = IraAssistant(FakeLLM(["plain words", RuntimeError("offline")]), manager())
     assert (await assistant.handle("hi", "u", "pc", [])).reply == "plain words"
     assert "couldn't reach" in (await assistant.handle("hi", "u", "pc", [])).reply
+
+
+def test_the_brain_is_told_the_owners_local_date_and_time():
+    from datetime import datetime, timedelta, timezone
+
+    from ira_os.assistant import IraAssistant
+
+    now = datetime(2026, 12, 16, 9, 5, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    prompt = IraAssistant._system_prompt("phone", {}, [], now=now)
+    assert "current local date and time is Wednesday, 16 December 2026, 09:05 (UTC+05:30)" in prompt

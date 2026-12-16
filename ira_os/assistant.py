@@ -119,10 +119,19 @@ class IraAssistant:
         return catalog
 
     @staticmethod
-    def _system_prompt(device_id: str, catalog: dict[str, DeviceInfo], facts: list[MemoryRecord]) -> str:
+    def _system_prompt(device_id: str, catalog: dict[str, DeviceInfo], facts: list[MemoryRecord],
+                       now: datetime | None = None) -> str:
         devices = [d.describe() for d in catalog.values()]
+        # The model has no clock: without this it can't answer "what's the time in London?" or
+        # work out what "tomorrow" means. This machine's time zone stands in for the owner's.
+        # astimezone() on a time that already has a zone would move it to this machine's zone;
+        # only give a zone to one that has none (the machine's own clock).
+        now = now if now is not None and now.tzinfo is not None else (now or datetime.now()).astimezone()
+        offset = now.strftime("%z")
+        clock = f"{now.strftime('%A')}, {now.day} {now.strftime('%B %Y, %H:%M')} (UTC{offset[:3]}:{offset[3:]})"
         return (
             "You are IRA, the owner's personal voice assistant. One memory is shared across all of the owner's devices. "
+            f"The owner's current local date and time is {clock}. "
             "Return only JSON with keys reply (string, spoken aloud, so keep it short and natural), "
             "remember (array of {title, content, importance 1-5}) for durable facts about the owner worth keeping, "
             "and actions (array of {device, capability, args}).\n"
