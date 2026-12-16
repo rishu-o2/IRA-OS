@@ -84,7 +84,23 @@ def export_database(db_path: str | Path, target: str | Path) -> Path:
         raise FileExistsError(f"{target} already exists")
     target.parent.mkdir(parents=True, exist_ok=True)
     _copy(db_path, target)
+    _forget_sync_identity(target)
     return target
+
+
+def _forget_sync_identity(path: str | Path) -> None:
+    """An export is for moving the memory to another brain: that brain must get its own sync id.
+
+    With the same node id the two brains took each other for themselves and refused to sync
+    ("IRA_SYNC_PEER points at this brain itself"); the sync positions belong to the old brain too.
+    """
+    con = sqlite3.connect(str(path))
+    try:
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_state'").fetchone():
+            con.execute("DELETE FROM sync_state WHERE key = 'node_id' OR key LIKE 'pulled:%' OR key LIKE 'pushed:%'")
+            con.commit()
+    finally:
+        con.close()
 
 
 def restore_database(source: str | Path, db_path: str | Path, force: bool = False) -> Path | None:
