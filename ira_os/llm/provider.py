@@ -21,7 +21,7 @@ Transport = Callable[[str, dict[str, str], bytes], Any]
 
 def _urllib_transport(url: str, headers: dict[str, str], body: bytes) -> bytes:
     request = Request(url, data=body, headers=headers, method="POST")
-    with urlopen(request, timeout=60) as response:
+    with urlopen(request, timeout=25) as response:
         return response.read()
 
 
@@ -30,10 +30,33 @@ class GeminiProvider:
         self.api_key = api_key if api_key is not None else os.getenv("GEMINI_API_KEY", "")
         self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
         self.transport = transport or _urllib_transport
+        # Gemini usually answers in 1-3 s but sometimes takes 15 s or more. If it hasn't answered
+        # after this many seconds, the same request goes out again and the first answer wins.
+        self.hedge_after = float(os.getenv("IRA_GEMINI_HEDGE_SECONDS", "3"))
 
     async def generate(self, system: str, messages: Sequence[dict[str, str]], *, json_mode: bool = False) -> str:
+        """One answer, hedged: a slow or failed first try is joined by a second one (first wins)."""
         if not self.api_key:
             raise LLMError("GEMINI_API_KEY is not configured.")
+        first = asyncio.ensure_future(self._once(system, messages, json_mode))
+        done, _ = await asyncio.wait({first}, timeout=self.hedge_after)
+        if first in done and first.exception() is None:
+            return first.result()
+        pending = set() if first in done else {first}
+        pending.add(asyncio.ensure_future(self._once(system, messages, json_mode)))
+        error: BaseException | None = first.exception() if first in done else None
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                if task.exception() is None:
+                    for other in pending:
+                        other.cancel()
+                    return task.result()
+                error = task.exception()
+        assert error is not None
+        raise error
+
+    async def _once(self, system: str, messages: Sequence[dict[str, str]], json_mode: bool) -> str:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
         payload: dict[str, Any] = {
             "system_instruction": {"parts": [{"text": system}]},
