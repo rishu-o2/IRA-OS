@@ -82,6 +82,10 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None,
                 tasks.append(asyncio.create_task(sync_loop(runtime.sync, runtime.sync_peer, secret, runtime.sync_interval)))
                 logger.info("Standby brain: syncing with %s every %.0fs", runtime.sync_peer, runtime.sync_interval)
             closers = runtime.closers
+            # Due reminders are said out loud on a connected device that can announce them.
+            from .reminders import Reminders, reminder_loop
+            tasks.append(asyncio.create_task(reminder_loop(
+                Reminders(selected.memory), hub.online, lambda action: hub.dispatch(action, from_device="ira"))))
             if runtime.backup_dir:
                 tasks.append(asyncio.create_task(backup_loop(runtime.db_path, runtime.backup_dir, runtime.backup_keep)))
         yield
