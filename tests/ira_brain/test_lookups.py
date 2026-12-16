@@ -140,3 +140,32 @@ async def test_live_data_and_redaction_reach_the_model():
     assert "LIVE DATA" in system and "Weather in Delhi: now 10.5 °C." in system
     assert "482913" not in messages[-1]["content"]
     assert reply.reply == "It is 10 degrees, your code was [hidden]."
+
+
+def _geo(*hits):
+    return {"https://geocoding-api": {"results": [dict(h, latitude=1, longitude=2) for h in hits]},
+            "https://api.open-meteo.com": {"current": {"temperature_2m": 16.5}, "daily": {}}}
+
+
+def test_places_in_the_home_country_come_first(monkeypatch):
+    monkeypatch.setenv("IRA_HOME_COUNTRY", "IN")
+    text = weather("Phagwara", fake_get(_geo({"name": "Phagwara", "admin1": "Punjab", "country": "Pakistan", "country_code": "PK"},
+                                             {"name": "Phagwāra", "admin1": "Punjab", "country": "India", "country_code": "IN"})))
+    assert "India" in text and "Pakistan" not in text
+
+
+def test_states_mean_their_capital_and_nicknames_work(monkeypatch):
+    from ira_os.lookups import resolve_place
+    monkeypatch.setenv("IRA_HOME_COUNTRY", "IN")
+    monkeypatch.setenv("IRA_PLACE_ALIASES", "LPU=Phagwara|Lovely Professional University=Phagwara")
+    assert resolve_place("Punjab") == "Chandigarh"
+    assert resolve_place("lpu") == "Phagwara"
+    assert resolve_place("Lovely Professional University") == "Phagwara"
+    assert resolve_place("Pune") == "Pune"
+
+
+def test_outside_means_the_home_city(monkeypatch):
+    monkeypatch.setenv("IRA_HOME_CITY", "Phagwara")
+    assert plan("What is the temperature outside?") == ("weather", "Phagwara")
+    assert plan("how hot is it here, what's the temperature") == ("weather", "Phagwara")
+    assert plan("What is the temperature at LPU?") == ("weather", "LPU")
