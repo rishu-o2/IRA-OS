@@ -43,7 +43,8 @@ def create_runtime() -> Runtime:
     backup_dir = os.getenv("IRA_BACKUP_DIR", str(Path(db_path).resolve().parent / "backups"))
     keep = int(os.getenv("IRA_BACKUP_KEEP", "14"))
     sync = SyncEngine(db_path, store)
-    assistant = IraAssistant(GeminiProvider(), manager, owner_id="owner", history=history)
+    from .lookups import fetch
+    assistant = IraAssistant(GeminiProvider(), manager, owner_id="owner", history=history, lookup=fetch)
     return Runtime(assistant, registry, db_path, backup_dir if keep > 0 else "", keep,
                    [store.close, history.close, registry.close, sync.close], sync,
                    os.getenv("IRA_SYNC_PEER", "").strip(), float(os.getenv("IRA_SYNC_INTERVAL", "60")))
