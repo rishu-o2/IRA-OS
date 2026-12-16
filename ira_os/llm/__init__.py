@@ -1,4 +1,4 @@
 """LLM provider interfaces and implementations."""
-from .provider import GeminiProvider, LLMError, LLMProvider
+from .provider import FallbackProvider, GeminiProvider, LLMError, LLMProvider, OllamaProvider
 
-__all__ = ["GeminiProvider", "LLMError", "LLMProvider"]
+__all__ = ["FallbackProvider", "GeminiProvider", "LLMError", "LLMProvider", "OllamaProvider"]

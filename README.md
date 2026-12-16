@@ -14,6 +14,8 @@ IRA-OS is the persistent brain for one owner's personal voice assistant. It runs
 
 **Gmail.** "Check my email" reads the newest unread messages read-only (nothing is marked as read), hides codes in them, and hands them to Gemini as untrusted data. "Email Ravi that Friday works" makes a draft that IRA reads back; it is sent only if your next message is a plain "yes" or "send it". A draft can only go to an address you gave: one you said, one in your stored facts, the sender of an email just read to you, or yourself ("email me"). An address that appears only inside an email, or that the model made up, is refused.
 
+**Offline fallback.** When Gemini fails (no internet, quota used up, an outage), the brain asks a model in [Ollama](https://ollama.com) on the same machine instead, by default the laptop's screen-reading model, so nothing extra is downloaded. It is slower (about 5-15 s on a laptop CPU) and much weaker, so it can answer and act but never changes long-term memory. Without Ollama (on the phone, for example) the brain says it couldn't reach its language service, as before.
+
 **Memory.** One SQLite file (WAL mode) holds facts, the full conversation history shared by all devices, and paired devices. Each prompt gets the 10 most important facts plus the facts most related to the message (30 in total), and the last 20 conversation turns. Stored facts are attached as untrusted data. A backup copy of the database is written at startup and every 24 hours.
 
 ## Free setup: an old phone plus your laptop
@@ -57,6 +59,7 @@ Optional settings:
 | `IRA_HOME_CITY` | none | City for weather questions that name no place ("will it rain tomorrow?") |
 | `BRAVE_SEARCH_API_KEY` | none | Turns on web search for news, prices and scores (free tier at brave.com/search/api); without it IRA says it can't check live information |
 | `GMAIL_ADDRESS` / `GMAIL_APP_PASSWORD` | none | Turns on Gmail: reading new mail and sending drafts you approve. Use an app password (Google Account → Security → 2-Step Verification → App passwords), never your real password |
+| `IRA_FALLBACK_MODEL` | `qwen3-vl:2b-instruct` | Model in Ollama on this machine that answers when Gemini can't (offline, quota, outage); `off` turns the fallback off |
 | `IRA_BACKUP_KEEP` | `14` | Number of copies kept; `0` turns backups off |
 
 `IRA_TOKEN` must contain at least 16 characters. The service refuses to start without it. `GET /health` is public. Every other endpoint requires `Authorization: Bearer <token>`. The token is either `IRA_TOKEN` (admin) or a device token. The HTTP body contains `text`, `device_id`, a list of `capabilities`, and optionally `platform` (`windows` or `android`).

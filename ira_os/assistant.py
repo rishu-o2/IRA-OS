@@ -152,7 +152,10 @@ class IraAssistant:
             actions, remembered = [], []
         else:
             reply = redact(str(parsed.get("reply", "")))
-            remembered = await self._remember(parsed.get("remember"), user_id)
+            # The offline fallback is much weaker than Gemini: let it answer and act, but not
+            # change long-term memory.
+            offline = getattr(self.llm, "used_fallback", False)
+            remembered = [] if offline else await self._remember(parsed.get("remember"), user_id)
             actions = self._actions(parsed.get("actions"), device_id, catalog)
             problem = await self._set_reminders(reminders, parsed, user_id)
             if problem:
