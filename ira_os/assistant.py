@@ -101,6 +101,40 @@ def select_facts(facts: Iterable[MemoryRecord], text: str, limit: int = MAX_FACT
     return list(chosen.values())
 
 
+_SEND_WORDS = re.compile(r"\b(send|bhej\w*|message (him|her|them)|tell (him|her|them))\b", re.I)
+_DRAFT_WORDS = re.compile(r"\b(draft|write|don'?t send|do not send|without sending|type)\b", re.I)
+_CALL_WORDS = re.compile(r"\b(call|ring|phone|dial)\b", re.I)
+_DIALER_ONLY = re.compile(r"\b(open|show)\b.*\bdialer\b|\bdialer\b", re.I)
+_ON_WHATSAPP = re.compile(r"\bwhats\s?app\b", re.I)
+
+
+def do_what_was_asked(text: str, actions: list[dict[str, Any]], catalog: dict[str, Any]) -> list[dict[str, Any]]:
+    """Turn "write it for me" actions into "do it" ones when the owner asked IRA to do it.
+
+    The model sometimes picks compose_whatsapp / dial_number (the owner taps send or call) even when
+    the owner said "send" or "call" and the device can do it itself (send_whatsapp, call_contact,
+    whatsapp_call, all confirmed with the owner first). The owner's words decide.
+    """
+    out = []
+    for action in actions:
+        device = catalog.get(action["device"])
+        caps = device.capabilities if device else {}
+        args = action.get("args") or {}
+        new = None
+        if action["capability"] == "compose_whatsapp" and "send_whatsapp" in caps and _SEND_WORDS.search(text) \
+                and not _DRAFT_WORDS.search(text):
+            new = ("send_whatsapp", {"to": args.get("number", ""), "message": args.get("message", "")})
+        elif action["capability"] == "dial_number" and _CALL_WORDS.search(text) and not _DIALER_ONLY.search(text):
+            if _ON_WHATSAPP.search(text) and "whatsapp_call" in caps:
+                new = ("whatsapp_call", {"to": args.get("number", "")})
+            elif "call_contact" in caps:
+                new = ("call_contact", {"to": args.get("number", "")})
+        if new and caps[new[0]].validate(new[1]):
+            action = {"device": action["device"], "capability": new[0], "args": new[1], "requires_confirmation": True}
+        out.append(action)
+    return out
+
+
 class IraAssistant:
     def __init__(self, llm: LLMProvider, memory: Any, owner_id: str = "owner", history: History | None = None,
                  lookup: Any = None, locate: Any = None) -> None:
@@ -169,7 +203,7 @@ class IraAssistant:
             # change long-term memory.
             offline = getattr(self.llm, "used_fallback", False)
             remembered = [] if offline else await self._remember(parsed.get("remember"), user_id)
-            actions = self._actions(parsed.get("actions"), device_id, catalog)
+            actions = do_what_was_asked(text, self._actions(parsed.get("actions"), device_id, catalog), catalog)
             problem = await self._set_reminders(reminders, parsed, user_id)
             if problem:
                 reply = f"{reply} {problem}".strip()

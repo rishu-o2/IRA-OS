@@ -104,3 +104,23 @@ def test_no_claim_of_done_before_the_owner_says_yes():
     phone = DeviceInfo("phone", "Phone", "android", parse_capabilities(caps, "android"))
     r = asyncio.run(a.handle("send hi to Sonia", "owner", "phone", list(phone.capabilities), devices=[phone], platform="android"))
     assert r.reply == "" and r.actions[0]["requires_confirmation"]
+
+
+def _catalog():
+    from ira_os.devices import DeviceInfo, parse_capabilities
+    caps = [{"name": n, "args": a, "description": n} for n, a in [
+        ("compose_whatsapp", {"number": "string", "message": "string"}), ("send_whatsapp", {"to": "string", "message": "string"}),
+        ("dial_number", {"number": "string"}), ("call_contact", {"to": "string"}), ("whatsapp_call", {"to": "string"})]]
+    return {"phone": DeviceInfo("phone", "Phone", "android", parse_capabilities(caps, "android"))}
+
+
+def test_send_means_send_and_call_means_call():
+    from ira_os.assistant import do_what_was_asked
+    compose = [{"device": "phone", "capability": "compose_whatsapp", "args": {"number": "me", "message": "test from IRA"}}]
+    sent = do_what_was_asked("send test from IRA to myself on WhatsApp", compose, _catalog())
+    assert sent == [{"device": "phone", "capability": "send_whatsapp", "args": {"to": "me", "message": "test from IRA"}, "requires_confirmation": True}]
+    assert do_what_was_asked("write a WhatsApp to Sonia but don't send it", compose, _catalog()) == compose
+    dial = [{"device": "phone", "capability": "dial_number", "args": {"number": "Jaan"}}]
+    assert do_what_was_asked("call jaan", dial, _catalog())[0]["capability"] == "call_contact"
+    assert do_what_was_asked("call soniya on WhatsApp", dial, _catalog())[0]["capability"] == "whatsapp_call"
+    assert do_what_was_asked("open the dialer for Jaan", dial, _catalog()) == dial
