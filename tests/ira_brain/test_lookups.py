@@ -169,3 +169,40 @@ def test_outside_means_the_home_city(monkeypatch):
     assert plan("What is the temperature outside?") == ("weather", "Phagwara")
     assert plan("how hot is it here, what's the temperature") == ("weather", "Phagwara")
     assert plan("What is the temperature at LPU?") == ("weather", "LPU")
+
+
+def _here():
+    return fake_get({"https://api.bigdatacloud.net": {"city": "Phagwara", "principalSubdivision": "Punjab", "countryName": "India"},
+                     "https://api.open-meteo.com": {"current": {"temperature_2m": 16.5}, "daily": {}},
+                     "https://geocoding-api": {"results": []}})
+
+
+def test_a_shared_location_answers_weather_without_a_place():
+    text = fetch("is it going to rain today?", _here(), location=(31.22, 75.77))
+    assert "your current location (Phagwara, Punjab, India)" in text and "16.5" in text
+
+
+def test_a_named_place_still_wins_over_the_location():
+    get = fake_get({"https://geocoding-api": {"results": [{"name": "Pune", "country": "India", "latitude": 1, "longitude": 2}]},
+                    "https://api.open-meteo.com": {"current": {"temperature_2m": 30}, "daily": {}}})
+    assert "Pune" in fetch("weather in Pune", get, location=(31.22, 75.77))
+
+
+def test_a_misheard_place_falls_back_to_where_the_owner_is(monkeypatch):
+    monkeypatch.setenv("IRA_HOME_CITY", "Phagwara")
+    text = fetch("What are the temperature in for water either?", _here(), location=(31.22, 75.77))
+    assert "No place called" in text and "Maybe misheard" in text and "your current location" in text
+
+
+def test_a_misheard_place_falls_back_to_the_home_city(monkeypatch):
+    monkeypatch.setenv("IRA_HOME_CITY", "Phagwara")
+    calls = {"n": 0}
+
+    def get(url, headers):
+        if url.startswith("https://geocoding-api"):
+            calls["n"] += 1
+            return {"results": []} if calls["n"] == 1 else {"results": [{"name": "Phagwara", "country": "India", "latitude": 1, "longitude": 2}]}
+        return {"current": {"temperature_2m": 16.5}, "daily": {}}
+
+    text = fetch("What is the temperature in a Bahautai meaner area?", get)
+    assert "Maybe misheard" in text and "home city" in text and "Phagwara" in text

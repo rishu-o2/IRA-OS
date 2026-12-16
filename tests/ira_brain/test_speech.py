@@ -51,3 +51,10 @@ def test_the_voice_follows_the_language(monkeypatch):
     monkeypatch.delenv("IRA_VOICE", raising=False)
     assert speech.voice_for("Hello") == "en-IN-NeerjaExpressiveNeural"
     assert speech.voice_for("नमस्ते") == "hi-IN-SwaraNeural"
+
+
+def test_shared_locations_are_checked_and_rounded():
+    from ira_os.app import parse_location
+    assert parse_location({"lat": 31.224567, "lon": 75.771234}) == (31.22, 75.77)
+    for bad in (None, "31,75", {"lat": 91, "lon": 0}, {"lat": True, "lon": 1}, {"lat": "31", "lon": 75}, {"lat": 1}):
+        assert parse_location(bad) is None
