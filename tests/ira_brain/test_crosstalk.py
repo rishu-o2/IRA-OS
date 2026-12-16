@@ -89,4 +89,18 @@ def test_a_fast_answer_needs_one_call():
 
 def test_sending_a_whatsapp_message_always_needs_the_owners_yes():
     from ira_os.assistant import SENSITIVE
-    assert {"send_whatsapp", "send_sms", "send_email"} <= SENSITIVE
+    assert {"send_whatsapp", "send_sms", "send_email", "call_contact", "whatsapp_call"} <= SENSITIVE
+
+
+def test_no_claim_of_done_before_the_owner_says_yes():
+    import json
+    from ira_os.assistant import IraAssistant
+    from ira_os.devices import DeviceInfo, parse_capabilities
+    from .test_assistant import FakeLLM, manager
+    caps = [{"name": "send_whatsapp", "args": {"to": "string", "message": "string"}, "description": "send"}]
+    llm = FakeLLM([json.dumps({"reply": "I've sent your message to Sonia.",
+                               "actions": [{"device": "phone", "capability": "send_whatsapp", "args": {"to": "Sonia", "message": "hi"}}]})])
+    a = IraAssistant(llm, manager())
+    phone = DeviceInfo("phone", "Phone", "android", parse_capabilities(caps, "android"))
+    r = asyncio.run(a.handle("send hi to Sonia", "owner", "phone", list(phone.capabilities), devices=[phone], platform="android"))
+    assert r.reply == "" and r.actions[0]["requires_confirmation"]

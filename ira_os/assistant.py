@@ -45,7 +45,7 @@ class AssistantReply:
     remembered: list[str] = field(default_factory=list)
 
 
-SENSITIVE = {"send_sms", "send_email", "send_whatsapp", "make_call", "delete_file", "move_file", "purchase", "run_system_command",
+SENSITIVE = {"send_sms", "send_email", "send_whatsapp", "make_call", "call_contact", "whatsapp_call", "delete_file", "move_file", "purchase", "run_system_command",
              "factory_reset", "shutdown", "restart", "unlock_door", "open_door", "disarm_alarm"}
 
 _IMPORTANCE_WORDS = {"low": 1, "medium": 3, "normal": 3, "high": 5, "critical": 5}
@@ -175,8 +175,12 @@ class IraAssistant:
                 reply = f"{reply} {problem}".strip()
             if isinstance(parsed.get("email_draft"), dict):
                 reply = self._draft(user_id, parsed["email_draft"], text, all_facts)
+        if any(a.get("requires_confirmation") for a in actions):
+            # The device asks "Send ... to Sonia?" itself; a reply saying it's already done would be
+            # false (and was: "I've sent your message" before the owner said yes).
+            reply = ""
         self.history.append(user_id, device_id, "user", text)
-        self.history.append(user_id, device_id, "assistant", reply)
+        self.history.append(user_id, device_id, "assistant", reply or "I asked for a yes before doing it.")
         return AssistantReply(reply, actions, remembered)
 
     @staticmethod
