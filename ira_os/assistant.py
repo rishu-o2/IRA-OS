@@ -45,7 +45,7 @@ class AssistantReply:
     remembered: list[str] = field(default_factory=list)
 
 
-SENSITIVE = {"send_sms", "send_email", "make_call", "delete_file", "move_file", "purchase", "run_system_command",
+SENSITIVE = {"send_sms", "send_email", "send_whatsapp", "make_call", "delete_file", "move_file", "purchase", "run_system_command",
              "factory_reset", "shutdown", "restart", "unlock_door", "open_door", "disarm_alarm"}
 
 _IMPORTANCE_WORDS = {"low": 1, "medium": 3, "normal": 3, "high": 5, "critical": 5}

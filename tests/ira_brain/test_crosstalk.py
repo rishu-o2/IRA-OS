@@ -85,3 +85,8 @@ def test_a_fast_answer_needs_one_call():
     send, calls = _transport([(0.0, "quick")])
     assert asyncio.run(GeminiProvider(api_key="k", transport=send).generate("s", [])) == "quick"
     assert len(calls) == 1
+
+
+def test_sending_a_whatsapp_message_always_needs_the_owners_yes():
+    from ira_os.assistant import SENSITIVE
+    assert {"send_whatsapp", "send_sms", "send_email"} <= SENSITIVE
