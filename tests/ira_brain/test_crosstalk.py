@@ -124,3 +124,21 @@ def test_send_means_send_and_call_means_call():
     assert do_what_was_asked("call jaan", dial, _catalog())[0]["capability"] == "call_contact"
     assert do_what_was_asked("call soniya on WhatsApp", dial, _catalog())[0]["capability"] == "whatsapp_call"
     assert do_what_was_asked("open the dialer for Jaan", dial, _catalog()) == dial
+
+
+def test_a_whatsapp_call_is_a_call_not_a_chat():
+    from ira_os.assistant import do_what_was_asked
+    chat = [{"device": "phone", "capability": "compose_whatsapp", "args": {"number": "Soniya", "message": ""}}]
+    called = do_what_was_asked("call Soniya on WhatsApp", chat, _catalog())
+    assert called[0]["capability"] == "whatsapp_call" and called[0]["args"] == {"to": "Soniya"}
+
+
+def test_a_plainly_asked_call_is_placed_even_if_the_model_refused():
+    from ira_os.assistant import do_what_was_asked
+    opened = [{"device": "phone", "capability": "open_app_named", "args": {"name": "WhatsApp"}}]
+    out = do_what_was_asked("call Soniya on WhatsApp", opened, _catalog(), "phone")
+    assert out == [{"device": "phone", "capability": "whatsapp_call", "args": {"to": "Soniya"}, "requires_confirmation": True}]
+    assert do_what_was_asked("WhatsApp call Jaan", [], _catalog(), "phone")[0]["args"] == {"to": "Jaan"}
+    assert do_what_was_asked("call jaan", [], _catalog(), "phone")[0]["capability"] == "call_contact"
+    assert do_what_was_asked("call me later", [], _catalog(), "phone") == []
+    assert do_what_was_asked("what is the call about", [], _catalog(), "phone") == []
