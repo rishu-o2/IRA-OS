@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from .assistant import IraAssistant
@@ -27,6 +27,10 @@ class ChatRequest(BaseModel):
     # At most MAX_CAPABILITIES, checked in code: pydantic 1 (used on Android) can't limit list length.
     capabilities: list[Any] = Field(default_factory=list)
     platform: str = Field(default="", max_length=32)
+
+
+class SpeakRequest(BaseModel):
+    text: str = Field(max_length=1000)
 
 
 class ConfirmRequest(BaseModel):
@@ -165,6 +169,17 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None,
         if len(body.capabilities) > MAX_CAPABILITIES:
             raise HTTPException(status_code=422, detail="Too many capabilities")
         return await answer(body.text, speaker_for(caller, body), body.device_id, supports_confirm=True)
+
+    @app.post("/v1/speak")
+    async def speak(body: SpeakRequest, authorization: str | None = Header(default=None)) -> Response:
+        """The text in IRA's voice as MP3, for devices that can't make the voice themselves."""
+        require(authorization)
+        from . import speech
+        try:
+            audio = await speech.synthesize(body.text)
+        except speech.SpeechUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+        return Response(content=audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
     @app.post("/v1/confirm")
     async def confirm_http(body: ConfirmRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:

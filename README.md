@@ -16,6 +16,8 @@ IRA-OS is the persistent brain for one owner's personal voice assistant. It runs
 
 **Offline fallback.** When Gemini fails (no internet, quota used up, an outage), the brain asks a model in [Ollama](https://ollama.com) on the same machine instead, by default the laptop's screen-reading model, so nothing extra is downloaded. It is slower (about 5-15 s on a laptop CPU) and much weaker, so it can answer and act but never changes long-term memory. Without Ollama (on the phone, for example) the brain says it couldn't reach its language service, as before.
 
+**IRA's voice for the phone.** `POST /v1/speak` with `{"text": ...}` and a device or admin token returns an MP3 of the text in IRA's voice (`IRA_VOICE`, default `en-IN-NeerjaExpressiveNeural`; `IRA_HINDI_VOICE` for Devanagari), made with edge-tts like the laptop's voice, so every device sounds the same. Without edge-tts (the IRA Brain Android app) or without internet it answers 503 and the device uses its own voice.
+
 **Memory.** One SQLite file (WAL mode) holds facts, the full conversation history shared by all devices, and paired devices. Each prompt gets the 10 most important facts plus the facts most related to the message (30 in total), and the last 20 conversation turns. Stored facts are attached as untrusted data. A backup copy of the database is written at startup and every 24 hours.
 
 ## Free setup: an old phone plus your laptop
