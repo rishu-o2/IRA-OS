@@ -6,6 +6,8 @@ so questions that need live data are spotted here and the data is fetched first 
 the model with the question.
 
 - Weather: Open-Meteo (free, no key). "What's the weather?" with no place uses ``IRA_HOME_CITY``.
+  Places are matched in ``IRA_HOME_COUNTRY`` (a two-letter code such as IN) first, Indian state
+  names mean their capital, and ``IRA_PLACE_ALIASES`` ("LPU=Phagwara|...") adds the owner's own names.
 - Facts about people, places and things ("who is ...", "what is ..."): Wikipedia's public API.
 - Live questions (news, prices, scores, "latest", "today"): Brave Search, only when
   ``BRAVE_SEARCH_API_KEY`` is set (free tier at https://brave.com/search/api/). Without it these
@@ -19,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
 import urllib.parse
 import urllib.request
 from typing import Any, Callable
@@ -50,11 +53,53 @@ _SKY = {0: "clear sky", 1: "mainly clear", 2: "partly cloudy", 3: "overcast", 45
         95: "thunderstorm", 96: "thunderstorm with hail", 99: "thunderstorm with hail"}
 
 
+# Place search finds towns, not states: a state means its capital.
+_INDIAN_STATES = {
+    "andhra pradesh": "Amaravati", "arunachal pradesh": "Itanagar", "assam": "Dispur", "bihar": "Patna",
+    "chhattisgarh": "Raipur", "goa": "Panaji", "gujarat": "Gandhinagar", "haryana": "Chandigarh",
+    "himachal pradesh": "Shimla", "himachal": "Shimla", "jharkhand": "Ranchi", "karnataka": "Bengaluru",
+    "kerala": "Thiruvananthapuram", "madhya pradesh": "Bhopal", "maharashtra": "Mumbai", "manipur": "Imphal",
+    "meghalaya": "Shillong", "mizoram": "Aizawl", "nagaland": "Kohima", "odisha": "Bhubaneswar",
+    "orissa": "Bhubaneswar", "punjab": "Chandigarh", "rajasthan": "Jaipur", "sikkim": "Gangtok",
+    "tamil nadu": "Chennai", "telangana": "Hyderabad", "tripura": "Agartala", "uttar pradesh": "Lucknow",
+    "up": "Lucknow", "uttarakhand": "Dehradun", "west bengal": "Kolkata", "bengal": "Kolkata",
+    "jammu and kashmir": "Srinagar", "kashmir": "Srinagar", "ladakh": "Leh", "delhi": "New Delhi",
+}
+
+
+def _plain(name: str) -> str:
+    """Lower case without accents: "Phagwāra" -> "phagwara"."""
+    return "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c)).casefold().strip()
+
+
+def resolve_place(place: str) -> str:
+    """The owner's nicknames (IRA_PLACE_ALIASES), then Indian states (when at home in India) as their capitals."""
+    key = _plain(place)
+    for pair in os.getenv("IRA_PLACE_ALIASES", "").split("|"):
+        name, _, target = pair.partition("=")
+        if target.strip() and _plain(name) == key:
+            return target.strip()
+    if os.getenv("IRA_HOME_COUNTRY", "").strip().upper() in ("", "IN") and key in _INDIAN_STATES:
+        return _INDIAN_STATES[key]
+    return place
+
+
+def _best_match(place: str, results: list[dict[str, Any]]) -> dict[str, Any]:
+    """The place with exactly this name in the home country first, then the search's own first result."""
+    home = os.getenv("IRA_HOME_COUNTRY", "").strip().upper()
+    if home:
+        for hit in results:
+            if hit.get("country_code", "").upper() == home and _plain(hit.get("name", "")) == _plain(place):
+                return hit
+    return results[0]
+
+
 def weather(place: str, get: HttpGet = http_get_json) -> str:
-    geo = get(_url("https://geocoding-api.open-meteo.com/v1/search", name=place[:100], count=1, language="en"), {})
+    place = resolve_place(place)
+    geo = get(_url("https://geocoding-api.open-meteo.com/v1/search", name=place[:100], count=10, language="en"), {})
     if not geo.get("results"):
         return f"No place called {place!r} was found."
-    hit = geo["results"][0]
+    hit = _best_match(place, geo["results"])
     wx = get(_url("https://api.open-meteo.com/v1/forecast", latitude=hit["latitude"], longitude=hit["longitude"],
                   current="temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m",
                   daily="temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code",
@@ -111,7 +156,8 @@ _FACT = re.compile(r"^(?:who (?:is|was|are|were)|what (?:is|are|was|were)|tell m
 _PERSONAL = re.compile(
     r"\b(my|me|mine|i|i'?m|you|your|yourself|remind\w*|remember|e-?mails?|mail|inbox|calendar|meetings?|"
     r"screen|pc|computer|laptop|phone|battery|volume|apps?|open|close|time is it|the time|date today)\b", re.I)
-_NOT_PLACE = re.compile(r"\b(right now|now|today|tomorrow|tonight|currently|please|this week|the moment)\b", re.I)
+_NOT_PLACE = re.compile(r"\b(right now|now|today|tomorrow|tonight|currently|please|this week|the moment|outside|"
+                        r"here|my (?:area|city|place|location)|home)\b", re.I)
 
 
 def _place(text: str) -> str | None:

@@ -58,7 +58,9 @@ Optional settings:
 | `IRA_PORT` | `8765` | Listener port |
 | `GEMINI_MODEL` | `gemini-3.1-flash-lite` | Gemini model name |
 | `IRA_BACKUP_DIR` | `backups` next to the database | Where daily database copies go; put this on another disk or synced folder |
-| `IRA_HOME_CITY` | none | City for weather questions that name no place ("will it rain tomorrow?") |
+| `IRA_HOME_CITY` | none | City for weather questions that name no place, or say "outside" / "here" ("will it rain tomorrow?") |
+| `IRA_HOME_COUNTRY` | none | Two-letter country code (e.g. `IN`): places with that exact name there win over same-named places elsewhere; in India, state names mean their capital |
+| `IRA_PLACE_ALIASES` | none | The owner's own place names, `name=place` separated by `\|` (e.g. `LPU=Phagwara`) |
 | `BRAVE_SEARCH_API_KEY` | none | Turns on web search for news, prices and scores (free tier at brave.com/search/api); without it IRA says it can't check live information |
 | `GMAIL_ADDRESS` / `GMAIL_APP_PASSWORD` | none | Turns on Gmail: reading new mail and sending drafts you approve. Use an app password (Google Account → Security → 2-Step Verification → App passwords), never your real password |
 | `IRA_FALLBACK_MODEL` | `qwen3-vl:2b-instruct` | Model in Ollama on this machine that answers when Gemini can't (offline, quota, outage); `off` turns the fallback off |
