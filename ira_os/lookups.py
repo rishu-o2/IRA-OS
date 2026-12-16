@@ -100,7 +100,37 @@ def weather(place: str, get: HttpGet = http_get_json) -> str:
     if not geo.get("results"):
         return f"No place called {place!r} was found."
     hit = _best_match(place, geo["results"])
-    wx = get(_url("https://api.open-meteo.com/v1/forecast", latitude=hit["latitude"], longitude=hit["longitude"],
+    name = ", ".join(p for p in (hit.get("name"), hit.get("admin1"), hit.get("country")) if p)
+    return _forecast(hit["latitude"], hit["longitude"], name, get)
+
+
+Location = tuple  # (latitude, longitude), rounded to about 1 km
+
+
+def where(location: Location, get: HttpGet = http_get_json) -> str | None:
+    """The town, state and country at ``location`` ("Phagwara, Punjab, India"), or None. Never raises."""
+    lat, lon = location
+    try:
+        found = get(_url("https://api.bigdatacloud.net/data/reverse-geocode-client", latitude=round(lat, 2),
+                         longitude=round(lon, 2), localityLanguage="en"), {})
+    except Exception:
+        return None
+    seen: list[str] = []
+    for part in (found.get("city") or found.get("locality"), found.get("principalSubdivision"), found.get("countryName")):
+        if isinstance(part, str) and part.strip() and part.strip() not in seen:
+            seen.append(part.strip())
+    return ", ".join(seen) or None
+
+
+def weather_here(location: Location, get: HttpGet = http_get_json) -> str:
+    """The weather where the owner's phone is."""
+    name = where(location, get)
+    return _forecast(round(location[0], 2), round(location[1], 2),
+                     f"your current location ({name})" if name else "your current location", get)
+
+
+def _forecast(lat: float, lon: float, name: str, get: HttpGet) -> str:
+    wx = get(_url("https://api.open-meteo.com/v1/forecast", latitude=lat, longitude=lon,
                   current="temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m",
                   daily="temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code",
                   timezone="auto", forecast_days=2), {})
@@ -110,7 +140,6 @@ def weather(place: str, get: HttpGet = http_get_json) -> str:
         values = day.get(key) or []
         return values[i] if len(values) > i else None
 
-    name = ", ".join(p for p in (hit.get("name"), hit.get("admin1"), hit.get("country")) if p)
     return (f"Weather in {name}: now {now.get('temperature_2m')} °C (feels like {now.get('apparent_temperature')} °C), "
             f"{_SKY.get(now.get('weather_code'), 'unknown sky')}, humidity {now.get('relative_humidity_2m')}%, "
             f"wind {now.get('wind_speed_10m')} km/h. Today: {at('temperature_2m_min', 0)} to "
@@ -184,8 +213,19 @@ def plan(text: str) -> tuple[str, str] | None:
     return None
 
 
-def fetch(text: str, get: HttpGet = http_get_json) -> str | None:
-    """Live data for ``text``, ready to hand to the model, or None. Never raises."""
+def fetch(text: str, get: HttpGet = http_get_json, location: Location | None = None) -> str | None:
+    """Live data for ``text``, ready to hand to the model, or None. Never raises.
+
+    ``location`` (from the owner's phone, if they share it) answers weather questions that name no
+    place: "is it going to rain?" means where the owner is now, not the home city. A place that
+    can't be found (often a misheard name) falls back to there too, saying so.
+    """
+    ask = _LEAD.sub("", text.strip()).strip()
+    if location is not None and _WEATHER.search(ask) and _place(ask) is None:
+        try:
+            return redact(weather_here(location, get))
+        except Exception:
+            return None
     planned = plan(text)
     if planned is None:
         return None
@@ -193,6 +233,12 @@ def fetch(text: str, get: HttpGet = http_get_json) -> str | None:
     try:
         if kind == "weather":
             data = weather(subject, get)
+            if data.startswith("No place called"):
+                home = os.getenv("IRA_HOME_CITY", "").strip()
+                if location is not None:
+                    data = f"{data} (Maybe misheard.) Instead: " + weather_here(location, get)
+                elif home and _plain(home) != _plain(subject):
+                    data = f"{data} (Maybe misheard.) Instead, the owner's home city: " + weather(home, get)
         elif kind == "wikipedia":
             data = wikipedia(subject, get)
         else:

@@ -27,6 +27,20 @@ class ChatRequest(BaseModel):
     # At most MAX_CAPABILITIES, checked in code: pydantic 1 (used on Android) can't limit list length.
     capabilities: list[Any] = Field(default_factory=list)
     platform: str = Field(default="", max_length=32)
+    # The phone's approximate location, if the owner shares it: {"lat": 31.22, "lon": 75.77}.
+    location: Any = None
+
+
+def parse_location(value: Any) -> tuple[float, float] | None:
+    """A shared location as (lat, lon) rounded to about 1 km, or None when absent or invalid."""
+    if not isinstance(value, dict):
+        return None
+    lat, lon = value.get("lat"), value.get("lon")
+    if isinstance(lat, bool) or isinstance(lon, bool) or not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return (round(float(lat), 2), round(float(lon), 2))
 
 
 class SpeakRequest(BaseModel):
@@ -117,12 +131,14 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None,
             raise HTTPException(status_code=503, detail="Assistant is starting")
         return caller
 
-    async def answer(text: str, speaker: DeviceInfo, reported_id: str, supports_confirm: bool) -> dict[str, Any]:
+    async def answer(text: str, speaker: DeviceInfo, reported_id: str, supports_confirm: bool,
+                     location: tuple[float, float] | None = None) -> dict[str, Any]:
         """Run one request and route its actions; returns the reply frame body."""
         assert selected is not None
         others = [d for d in hub.online() if d.id != speaker.id]
         result = await selected.handle(text, selected.owner_id, speaker.id, list(speaker.capabilities),
-                                       devices=[speaker, *others], platform=speaker.platform)
+                                       devices=[speaker, *others], platform=speaker.platform,
+                                       **({"location": location} if location is not None else {}))
         local, remote, confirmations = [], [], []
         for action in result.actions:
             if action["device"] == speaker.id:
@@ -168,7 +184,8 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None,
         caller = require(authorization)
         if len(body.capabilities) > MAX_CAPABILITIES:
             raise HTTPException(status_code=422, detail="Too many capabilities")
-        return await answer(body.text, speaker_for(caller, body), body.device_id, supports_confirm=True)
+        return await answer(body.text, speaker_for(caller, body), body.device_id, supports_confirm=True,
+                            location=parse_location(body.location))
 
     @app.post("/v1/speak")
     async def speak(body: SpeakRequest, authorization: str | None = Header(default=None)) -> Response:
@@ -245,10 +262,10 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None,
             async with send_lock:
                 await socket.send_json(frame)
 
-        async def run_request(request_id: Any, text: str) -> None:
+        async def run_request(request_id: Any, text: str, location: tuple[float, float] | None = None) -> None:
             assert conn is not None
             try:
-                body = await answer(text, conn.info, reported_id, supports_confirm=True)
+                body = await answer(text, conn.info, reported_id, supports_confirm=True, location=location)
                 await send({"type": "reply", "id": request_id, **body})
             except Exception:
                 logger.exception("Request failed")
@@ -283,7 +300,8 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None,
                         await send({"error": "Invalid request"})
                         continue
                     try:
-                        await send(await answer(body.text, speaker_for(caller, body), body.device_id, supports_confirm=True))
+                        await send(await answer(body.text, speaker_for(caller, body), body.device_id, supports_confirm=True,
+                                                location=parse_location(body.location)))
                     except Exception:
                         logger.exception("Request failed")
                         await send({"error": "Internal error"})
@@ -309,7 +327,7 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None,
                     if not isinstance(text, str) or not text.strip() or len(text) > 4000:
                         await send({"type": "error", "id": data.get("id"), "error": "Invalid request"})
                         continue
-                    spawn(run_request(data.get("id"), text))
+                    spawn(run_request(data.get("id"), text, parse_location(data.get("location"))))
                 elif kind == "action_result":
                     hub.resolve(conn, data)
                 elif kind == "confirm":
