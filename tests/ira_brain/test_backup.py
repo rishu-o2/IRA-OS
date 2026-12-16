@@ -104,3 +104,21 @@ def test_backup_names_sort_by_time(tmp_path):
     first = backup_database(db, tmp_path / "b")
     second = backup_database(db, tmp_path / "b")
     assert latest_backup(tmp_path / "b") == second != first
+
+
+def test_an_export_gets_its_own_sync_identity_when_imported(tmp_path):
+    from ira_os.sync import ensure_sync_schema
+    db = brain_db(tmp_path / "laptop.db")
+    laptop_id = ensure_sync_schema(db)
+    con = sqlite3.connect(db)
+    con.execute("INSERT OR REPLACE INTO sync_state VALUES ('pulled:abc', '42')")
+    con.commit(); con.close()
+    export = export_database(db, tmp_path / "export.db")
+    phone_db = tmp_path / "phone.db"
+    restore_database(export, phone_db)
+    phone_id = ensure_sync_schema(phone_db)
+    assert phone_id != laptop_id                       # the two brains can sync with each other
+    assert ensure_sync_schema(db) == laptop_id         # the laptop keeps its own
+    con = sqlite3.connect(phone_db)
+    assert con.execute("SELECT COUNT(*) FROM sync_state WHERE key LIKE 'pulled:%'").fetchone()[0] == 0
+    con.close()

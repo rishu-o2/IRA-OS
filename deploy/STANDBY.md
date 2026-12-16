@@ -52,7 +52,7 @@ The script asks for the admin token and Gemini key. If a package has no ready-ma
 Your existing memory is on the laptop, so copy it to the phone before the first sync:
 
 ```powershell
-cd E:\IRA\IRA-OS
+cd E:\IRA-OS
 .venv\Scripts\python.exe -m ira_os.backup export ira_memory-export.db
 ```
 
@@ -62,7 +62,7 @@ With Termux instead: `termux-setup-storage`, then `cd ~/ira-os && sv down ira-br
 
 ## 4. The laptop (standby brain)
 
-In PowerShell, in `E:\IRA\IRA-OS`:
+In PowerShell, in `E:\IRA-OS`:
 
 ```powershell
 .venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -94,4 +94,4 @@ These addresses use `ws://` because Tailscale already encrypts everything betwee
 | Update main brain | IRA Brain app | Install the newer `brain-debug.apk` over it (memory and settings stay) |
 | Main brain with Termux | Termux | `sv status ira-brain` · `sv restart ira-brain` · `cd ~/ira-os && git pull && sv restart ira-brain` |
 | Standby status | PowerShell | `Get-ScheduledTask "IRA standby brain"` |
-| Update standby | PowerShell | `cd E:\IRA\IRA-OS; git pull; Stop-ScheduledTask "IRA standby brain"; Start-ScheduledTask "IRA standby brain"` |
+| Update standby | PowerShell | `cd E:\IRA-OS; git pull; Stop-ScheduledTask "IRA standby brain"; Start-ScheduledTask "IRA standby brain"` |
