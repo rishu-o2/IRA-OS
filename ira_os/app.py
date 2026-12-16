@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from .assistant import IraAssistant
+from .crosstalk import Crosstalk
 from .devices import DeviceInfo, DeviceRegistry, parse_capabilities, valid_device_id
 from .hub import Connection, DeviceHub
 
@@ -131,10 +132,21 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None,
             raise HTTPException(status_code=503, detail="Assistant is starting")
         return caller
 
+    crosstalk = Crosstalk()
+    quiet_reply: dict[str, Any] = {"reply": "", "actions": [], "remembered": [], "dispatched": [], "confirmations": []}
+
     async def answer(text: str, speaker: DeviceInfo, reported_id: str, supports_confirm: bool,
                      location: tuple[float, float] | None = None) -> dict[str, Any]:
         """Run one request and route its actions; returns the reply frame body."""
         assert selected is not None
+        # The devices' "Test connection": answer it, but it isn't part of the conversation.
+        if text.strip().lower().rstrip(".!?") == "ping":
+            return {**quiet_reply, "reply": "pong"}
+        why = crosstalk.check(text, speaker.id)
+        if why:
+            logger.info("Ignored a request from %s (%s): %r", speaker.id, why, text[:80])
+            return {**quiet_reply, "ignored": why}
+        started = asyncio.get_running_loop().time()
         others = [d for d in hub.online() if d.id != speaker.id]
         result = await selected.handle(text, selected.owner_id, speaker.id, list(speaker.capabilities),
                                        devices=[speaker, *others], platform=speaker.platform,
@@ -155,6 +167,8 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None,
         problems = [d["message"] for d in dispatched if d["status"] != "done" and d["message"]]
         if problems:
             reply = f"{reply} ({' '.join(problems)})".strip()
+        crosstalk.replied(reply)
+        logger.info("Answered %s in %.1f s", speaker.id, asyncio.get_running_loop().time() - started)
         return {"reply": reply, "actions": local, "remembered": result.remembered,
                 "dispatched": dispatched, "confirmations": confirmations}
 
@@ -349,6 +363,10 @@ def create_app(assistant: IraAssistant | None = None, token: str | None = None,
 
 def main() -> None:
     import uvicorn
+    # IRA's own notes (answer times, ignored crosstalk) go to the log next to uvicorn's.
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    for noisy in ("httpx", "urllib3"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     host = os.getenv("IRA_HOST", "127.0.0.1")
     port = int(os.getenv("IRA_PORT", "8765"))
     uvicorn.run(create_app(), host=host, port=port)
